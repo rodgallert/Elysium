@@ -706,13 +706,56 @@ depjson=""
 dep_is() { # id, name, jq filter that must be true
     require "$1" "$2" "$(jq -e "$3" <<<"${depjson:-null}" >/dev/null 2>&1 && echo 0 || echo 1)" "${depjson:-no .github/dependabot.yml, or no yq to read it}"
 }
-dep_is "#83-AC5" "dependabot.yml is version 2 with exactly one update entry" '.version == 2 and (.updates | length) == 1'
-dep_is "#83-AC5" "the entry is the github-actions ecosystem" '.updates[0]["package-ecosystem"] == "github-actions"'
+dep_is "#83-AC5" "dependabot.yml is version 2 with exactly one github-actions entry" '.version == 2 and ([.updates[] | select(.["package-ecosystem"] == "github-actions")] | length) == 1'
+dep_is "#83-AC5" "the first entry is the github-actions ecosystem" '.updates[0]["package-ecosystem"] == "github-actions"'
 dep_is "#83-AC5" "it reads / and every composite action under .github/actions" '.updates[0].directories == ["/", "/.github/actions/*"] and (.updates[0] | has("directory") | not)'
 dep_is "#83-AC5" "the schedule is weekly" '.updates[0].schedule.interval == "weekly"'
 dep_is "#83-AC5" "one group takes every action update" '(.updates[0].groups | length) == 1 and ((.updates[0].groups | to_entries[0].value.patterns) == ["*"])'
 dep_is "#83-AC5" "the cooldown is 14 days" '.updates[0].cooldown["default-days"] == 14'
 dep_is "#83-AC5" "at most 5 open pull requests" '.updates[0]["open-pull-requests-limit"] == 5'
+# #143-AC1 the npm entry: security updates grouped across the Prince frontends, no version updates
+frontends_dir="Prince/Frontend"
+npm_check() { # json, root of the tree to compare with; prints one line per problem, nothing when the entry is right
+    local j="$1" r="$2" listed d f
+    jq -e '[.updates[] | select(.["package-ecosystem"] == "npm")] | length == 1' <<<"$j" >/dev/null 2>&1 || { echo "not exactly one npm entry"; return; }
+    jq -e '[.updates[] | select(.["package-ecosystem"] == "npm")][0]
+        | (has("directory") | not) and (.["open-pull-requests-limit"] == 0)
+          and (.groups | length) == 1
+          and (.groups | to_entries[0].value | .["applies-to"] == "security-updates" and .patterns == ["*"])' <<<"$j" >/dev/null 2>&1 \
+        || echo "npm entry has the wrong limit or group"
+    listed="$(jq -r '[.updates[] | select(.["package-ecosystem"] == "npm")][0].directories[]?' <<<"$j")"
+    while IFS= read -r d; do
+        [ -n "$d" ] && [ ! -d "$r$d" ] && echo "listed directory does not exist: $d"
+    done <<<"$listed"
+    for f in "$r/$frontends_dir"/*/; do
+        [ -d "$f" ] || continue
+        grep -qxF "/$frontends_dir/$(basename "$f")" <<<"$listed" || echo "frontend not listed: /$frontends_dir/$(basename "$f")"
+    done
+}
+npm_is() { # name, expected output of npm_check on the repository's own file
+    local got
+    got="$(npm_check "${depjson:-null}" "$root")"
+    require "#143-AC1" "$1" "$([ "$got" = "$2" ] && echo 0 || echo 1)" "${got:-no problem found}"
+}
+npm_is "the npm entry lists the four frontends, limit 0 and one security group" ""
+dep_is "#143-AC1" "the npm entry has the four frontend directories" \
+    '[.updates[] | select(.["package-ecosystem"] == "npm")][0].directories == ["/Prince/Frontend/prince-checkout-react","/Prince/Frontend/prince-checkout-vue","/Prince/Frontend/prince-core-react","/Prince/Frontend/prince-core-vue"]'
+dep_is "#143-AC1" "the github-actions entry did not change" \
+    '[.updates[] | select(.["package-ecosystem"] == "github-actions")][0] == {"package-ecosystem":"github-actions","directories":["/","/.github/actions/*"],"schedule":{"interval":"weekly"},"open-pull-requests-limit":5,"cooldown":{"default-days":14},"groups":{"actions":{"patterns":["*"]}}}'
+npm_fixture() { # name, expected output, extra directory entry to list ("" for none), extra folder to create ("" for none)
+    local fx="$work/npmfx" j
+    rm -rf "$fx"
+    mkdir -p "$fx/$frontends_dir"/{a,b}
+    [ -z "$4" ] || mkdir -p "$fx/$frontends_dir/$4"
+    j='{"version":2,"updates":[{"package-ecosystem":"npm","directories":["/Prince/Frontend/a","/Prince/Frontend/b"],"open-pull-requests-limit":0,"groups":{"sec":{"applies-to":"security-updates","patterns":["*"]}}}]}'
+    [ -z "$3" ] || j="$(jq -c --arg d "$3" '.updates[0].directories += [$d]' <<<"$j")"
+    local got
+    got="$(npm_check "$j" "$fx")"
+    require "#143-AC1.1" "$1" "$([ "$got" = "$2" ] && echo 0 || echo 1)" "${got:-no problem found}"
+}
+npm_fixture "a fixture that matches its folders passes" "" "" ""
+npm_fixture "a listed directory that does not exist fails" "listed directory does not exist: /Prince/Frontend/ghost" "/Prince/Frontend/ghost" ""
+npm_fixture "a fifth frontend that is not listed fails, naming the folder" "frontend not listed: /Prince/Frontend/fifth" "" "fifth"
 doc="$root/Docs/workflow.md"
 for phrase in 'tools/check-action-pins.sh' 'tools/check-workflow-permissions.sh' 'permissions: {}' 'ubuntu-24.04' \
     'full-length commit SHA' '.github/dependabot.yml' 'action-pins' 'by hand'; do
