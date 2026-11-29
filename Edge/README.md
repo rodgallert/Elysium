@@ -1,6 +1,6 @@
 # Edge proxy
 
-One small nginx that is the only thing in the repository publishing a host port. It binds `127.0.0.1:80` and `[::1]:80` (nginx itself listens on 8080 inside the container, as user 101), and routes by `Host` to each stack's entry proxy over the external network `elysium-edge`, which `Edge/docker-compose.yml` creates. The design is `Docs/environments-design.md`, section 3.
+One small nginx that is the only thing in the repository publishing a host port for the application (the Silo console stays on `127.0.0.1:9001` until #79). It binds `127.0.0.1:80` and `[::1]:80` (nginx itself listens on 8080 inside the container, as user 101), and routes by `Host` to each stack's entry proxy over the external network `elysium-edge`, which `Edge/docker-compose.yml` creates. The design is `Docs/environments-design.md`, section 3.
 
 ```bash
 docker compose -f Edge/docker-compose.yml up -d --wait   # start it before any stack
