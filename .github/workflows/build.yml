@@ -18,8 +18,8 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
+# Nothing by default: every job below asks for the grants it uses (tools/check-workflow-permissions.sh).
+permissions: {}
 
 # A newer push to the same PR cancels the older run; runs on main and release branches always finish.
 # On main this also keeps publishes in merge order: one run at a time, and a newer merge replaces a queued one,
@@ -32,12 +32,14 @@ jobs:
   # Does the change touch anything besides Markdown? A pull request is judged against its base, a push against the
   # commit before it (a new branch or an unknown commit counts as code), a manual run always builds.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -58,24 +60,51 @@ jobs:
   boundaries:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the service boundaries
         run: tools/check-boundaries.sh
+
+  # The pin and permission rules for workflows and actions (Docs/workflow.md, "Pinned actions, default permissions and
+  # runners"): every action by full commit SHA with a version comment, every runner ubuntu-24.04, permissions: {} at the
+  # top and a permissions block on every job. Reads the checkout, no network, no token beyond contents: read.
+  action-pins:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Actions pinned to a commit SHA, runners ubuntu-24.04
+        run: tools/check-action-pins.sh
+      - name: No permissions by default, a block on every job
+        run: tools/check-workflow-permissions.sh
+      # yq (the runner image has it) lists every uses, runs-on and job with its permissions; the two checks above must
+      # have read exactly the same, so a form they cannot read cannot hide a line
+      - name: yq reads the same jobs, permissions, actions and runners
+        run: tools/check-workflow-crosscheck.sh
 
   dotnet:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
       # Every solution builds on its own, since services don't share a solution
@@ -95,14 +124,14 @@ jobs:
   release-checks:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     # attestations: read lets tools/release-state.sh verify a released version's attestations
     permissions:
       contents: read
       attestations: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -143,20 +172,24 @@ jobs:
   find-frontends:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       apps: ${{ steps.find.outputs.apps }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: find
         run: echo "apps=$(find . -path '*/Frontend/*/package.json' -not -path '*/node_modules/*' -printf '%h\n' | sed 's|^\./||' | sort | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
   frontends:
     needs: find-frontends
     if: needs.find-frontends.result == 'success' && needs.find-frontends.outputs.apps != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -166,8 +199,8 @@ jobs:
         shell: bash
         working-directory: ${{ matrix.app }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -183,12 +216,14 @@ jobs:
   find-images:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       images: ${{ steps.find.outputs.images }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: find
@@ -205,7 +240,7 @@ jobs:
       && needs.changes.outputs.code == 'true'
       && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.find-images.outputs.images != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -219,11 +254,11 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.image }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -263,34 +298,40 @@ jobs:
   # PR changes the release tooling. A gate can't `needs` a job of another workflow, hence the wait. Both
   # workflows start on the same event, and the gate looks the run up only after its own needs finished.
   gate:
-    needs: [changes, boundaries, dotnet, release-checks, find-frontends, frontends, find-images, publish]
+    needs: [changes, boundaries, dotnet, release-checks, action-pins, find-frontends, frontends, find-images, publish]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read # lists the Release workflow's runs
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Gate fixture tests
-        run: tools/tests/ci-tools.sh
-      - name: Prince .env check tests
-        run: tools/tests/env-check.sh
-      - name: File storage redaction tests
-        run: tools/tests/file-storage-entrypoint.sh
-      - name: Ticket script tests
-        run: tools/tests/ticket-tools.sh
-      - name: PR script tests
-        run: tools/tests/pr-tools.sh
-      - name: Compose image-name check tests
-        run: tools/tests/check-compose-images.sh
-      # Real containers: the edge from Edge/ in front of two stub upstreams (about 3 minutes). Only when something besides
+      - name: No test filter is set
+        run: |
+          if [ -n "${TEST_FILTER:-}" ]; then
+            echo "TEST_FILTER is set in CI: a filtered run is not a verdict on the suites"
+            exit 1
+          fi
+          if [ -n "${RUN_ALL_DIR:-}" ]; then
+            echo "RUN_ALL_DIR is set in CI: the runner would run other suites than the repository's"
+            exit 1
+          fi
+      # The tool suites side by side (gate fixtures, Prince .env check, file storage redaction, ticket, PR and worktree scripts,
+      # Compose image names, repository settings, the runner's own tests), then the edge suite alone: real containers, the edge
+      # from Edge/ in front of two stub upstreams (about 1.5 minutes). The edge suite runs only when something besides
       # Markdown changed; the smoke against the real Prince stack (EDGE_SMOKE=1) runs at review, not here.
-      - name: Edge proxy tests
-        if: needs.changes.outputs.code == 'true'
-        run: tools/tests/edge.sh
+      - name: Tool tests
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          if [ "$CODE" = true ]; then
+            tools/tests/run-all.sh
+          else
+            tools/tests/run-all.sh --no-edge
+          fi
       - name: Every job did what this change calls for
         env:
           NEEDS: ${{ toJSON(needs) }}

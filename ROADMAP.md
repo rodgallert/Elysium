@@ -45,8 +45,8 @@ The repo runs on the ticket workflow, and the work already done locally is lande
 Prince runs as two isolated stacks, production and development, behind one loopback-only edge proxy
 (`Docs/environments-design.md`; epic #62). Hardening (epic #63) runs in parallel.
 
-- [ ] Environments design record and this phase (#69)
-- [ ] Bookkeeping scripts: `tools/ticket.sh` (#70), `tools/pr.sh` (#71), `tools/wt.sh` (#72), each with a stubbed-`gh` test harness
+- [x] Environments design record and this phase (#69)
+- [x] Bookkeeping scripts: `tools/ticket.sh` (#70), `tools/pr.sh` (#71), `tools/wt.sh` (#72), each with a stubbed-`gh` test harness
 - [x] Proxy resolver fix and nginx upgrade: upstreams re-resolved, images off nginx 1.27 (#73, with #36)
 - [x] Compose health and ordering: restart policies, narrower dependencies, health timings, image-name check (#74)
 - [x] Edge proxy: `elysium-edge` network, loopback-only bindings, Host routing with a per-environment allow-list (#75)
