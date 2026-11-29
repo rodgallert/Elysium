@@ -1,6 +1,6 @@
 # Elysium — contributor notes
 
-Elysium is an ecosystem of microservices named after the World of Darkness: **shared services** (accounts, ledger, files, ...) that any product can use, and **products** (Prince first) built on them. The design is in `Docs/platform-design.md`; work through `ROADMAP.md` phase by phase and tick off checkboxes as items are completed.
+Elysium is an ecosystem of microservices named after the World of Darkness: **shared services** (accounts, ledger, files, ...) that any product can use, and **products** (Prince first) built on them. The design is in `Docs/platform-design.md`; work through `ROADMAP.md` phase by phase and tick off checkboxes as items are completed. Design is product-first (`Docs/workflow.md`, "Product-first design"): design the product, then the services it needs against its expectations, then build the product; shared services stay generic and product rules live in the product's BFF.
 
 - Stack: .NET 10 (ASP.NET Core, EF Core, ASP.NET Core Identity + OpenIddict, Wolverine, YARP for the gateway), PostgreSQL, RabbitMQ, Redis, Silo (S3-compatible storage), Vue 3 and React frontends, Docker Compose.
 - **Sources of truth:** `ROADMAP.md` for what gets built and when; `Docs/platform-design.md` for how the ecosystem fits together; each service's own `CLAUDE.md` and decision log for its specifics. Don't change a rule in code without updating the document that states it, and ask before changing a decided rule.

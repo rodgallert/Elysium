@@ -3,6 +3,13 @@
 > **Status: design draft, nothing built.** Masquerade's detailed design: `Masquerade/Docs/design.md`. Started 2026-11-12. Items are marked **Decided**,
 > **Proposed** (recommendation, not yet agreed) or **Open** (needs a call before building).
 > Once something is agreed and built, record it in the owning project's decision log.
+>
+> This document is the catalogue of shared services and the platform rules that product designs draw
+> from. The build order comes from `ROADMAP.md` and the product-first loop in `Docs/workflow.md`
+> ("Product-first design"): a product is designed first, then each service it needs is designed
+> against the product's expectations, then the product is built. The same rule applies throughout:
+> shared services are generic, and rules specific to one product live in that product's
+> backend-for-frontend.
 
 ## 1. Goal
 
@@ -420,13 +427,14 @@ Several popular libraries changed licence in 2025, which affects the choice:
 
 ## 16. Next steps
 
-The phases and their tasks are in `ROADMAP.md`; this is the short version.
+The phases and their tasks are in `ROADMAP.md`; this is the short version, in the product-first order
+(`Docs/workflow.md`, "Product-first design").
 
-1. Detailed design of Accounts: data model, endpoints, activation screens, revocation store.
-2. Build Accounts, plus the email sending it needs.
+1. Prince design: scope, main flows, and the list of shared services Prince v0.1 needs with what it expects from each.
+2. Accounts: its detailed design checked against Prince's expectations, then build, plus the email sending it needs.
 3. Gateway with the revocation check.
-4. Prince's backend signs in through Accounts.
-5. Ledger.
+4. Ledger, and any other service the Prince design lists, each designed against Prince's expectations.
+5. Prince's backend-for-frontend signs in through Accounts and uses the ledger; the frontends use it.
 
 ## 17. Repository layout — **Decided**
 

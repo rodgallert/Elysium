@@ -14,7 +14,7 @@ It's a work in progress that I build in the open to show how I design, build and
 
 | Service | Role | Status |
 |---|---|---|
-| **Masquerade** | Accounts: one account across every product, sign-in by password, Google or passkey, per-product activation, immediate sign-out everywhere | Designed; implementation next |
+| **Masquerade** | Accounts: one account across every product, sign-in by password, Google or passkey, per-product activation, immediate sign-out everywhere | Designed; built after the Prince design, once it confirms what Prince needs from it |
 | **Keeper** | Gateway (YARP): single entry point, token and revocation checks | Designed |
 | **Harpy** | Ledger: double-entry balances, holds and withdrawals | Sketched |
 | **Herald** | Notifications (email first) | Planned |
@@ -73,6 +73,8 @@ A one-shot `env-check` refuses invalid `.env` values before the services that ne
 Prince is reached through the edge proxy, the only thing that publishes a host port for the application (`127.0.0.1` and `[::1]`, port 80; the Silo console stays on `127.0.0.1:9001` until #79), which the first command above starts before the stack. Open `http://prince.localhost/vue/`.
 
 Next in the Environments plan: separate production and development stacks behind that edge, at `prince.localhost` and `prince.dev.localhost` (and later one hostname per app). The design is in [`Docs/environments-design.md`](Docs/environments-design.md); the edge itself is in [`Edge/`](Edge/README.md).
+
+After Environments, the next phase is the Prince design. Elysium is built product-first: a product is designed first, its design lists the shared services it needs and what it expects from each, each service is designed against those expectations, and the product is built last on the real services ([`Docs/workflow.md`](Docs/workflow.md), "Product-first design"). Masquerade follows the Prince design.
 
 ## Status
 

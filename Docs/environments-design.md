@@ -158,7 +158,7 @@ plan's (2026-11-17).
 
 Status: **designed now, built later.** The per-app `up` ticket (#77) ships the label parser (tested)
 and a no-op reference-count hook. The real implementation (locking, concurrency) is **blocked on the
-first shared-service compose**, the ticket that adds the first shared service (Phase 1) as a Compose
+first shared-service compose**, the ticket that adds the first shared service (Phase 2, Masquerade) as a Compose
 file of its own; that ticket's Done-when is the acceptance list at the end of this section.
 
 **Why.** Shared services (accounts, ledger, files) are used by several apps, so starting an app must
@@ -275,10 +275,10 @@ fixed; the second category is kept for names added later.
 ## 10. Test debt moved out
 
 These are not tested in the Environments phase. Each is written as skipped cases that name their
-precondition, and recorded in the "Moved out" paragraph of the Environments phase in `ROADMAP.md` (the Phase 1 section gets its own entry with the Phase 1 tickets):
+precondition, and recorded in the "Moved out" paragraph of the Environments phase in `ROADMAP.md` (the Masquerade phase, Phase 2, gets its own entry with its tickets):
 
 - token rejected across environments (a dev token gets `401` from production), CORS and sign-in
-  isolation: **Phase 1** test debt; the precondition is a running Masquerade with sign-in, which
+  isolation: **Phase 2** (Masquerade) test debt; the precondition is a running Masquerade with sign-in, which
   doesn't exist yet;
 - `/ready` endpoints and the Prince carry-over list: the **Prince design sprint**;
 - the real reference counting (section 8): the **first shared-service compose**.
