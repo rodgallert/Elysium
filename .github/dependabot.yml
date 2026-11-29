@@ -1,6 +1,7 @@
 # Keeps the pinned actions of the workflows up to date (Docs/workflow.md, "Pinned actions, default permissions and
 # runners"). One pull request a week for all action updates; a new release waits 14 days before it is proposed (security
-# updates skip the wait). Never merged automatically. Other ecosystems (NuGet, npm, Docker, Compose) are added here by #34.
+# updates skip the wait). Never merged automatically. Other ecosystems (NuGet, Docker, Compose) are added here by #34.
+# The npm entry is for security updates only (#143): see the comment on it.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -15,5 +16,24 @@ updates:
       default-days: 14
     groups:
       actions:
+        patterns:
+          - "*"
+
+  # npm security updates for the four Prince frontends (#143). `open-pull-requests-limit: 0` turns version updates off and
+  # leaves security updates on (they have their own fixed limit); the one security group turns one advisory into one pull
+  # request across the folders instead of one per frontend. A new frontend folder is added to `directories` (a test fails
+  # until it is). The schedule is required by the format and applies to version updates only.
+  - package-ecosystem: npm
+    directories:
+      - /Prince/Frontend/prince-checkout-react
+      - /Prince/Frontend/prince-checkout-vue
+      - /Prince/Frontend/prince-core-react
+      - /Prince/Frontend/prince-core-vue
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"

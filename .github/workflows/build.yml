@@ -39,7 +39,7 @@ jobs:
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -65,7 +65,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the service boundaries
         run: tools/check-boundaries.sh
 
@@ -80,7 +80,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Actions pinned to a commit SHA, runners ubuntu-24.04
@@ -103,8 +103,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
       # Every solution builds on its own, since services don't share a solution
@@ -131,7 +131,7 @@ jobs:
       contents: read
       attestations: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -179,7 +179,7 @@ jobs:
     outputs:
       apps: ${{ steps.find.outputs.apps }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: find
         run: echo "apps=$(find . -path '*/Frontend/*/package.json' -not -path '*/node_modules/*' -printf '%h\n' | sed 's|^\./||' | sort | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
@@ -199,8 +199,8 @@ jobs:
         shell: bash
         working-directory: ${{ matrix.app }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -223,7 +223,7 @@ jobs:
     outputs:
       images: ${{ steps.find.outputs.images }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: find
@@ -254,11 +254,11 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.image }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -306,26 +306,32 @@ jobs:
       contents: read
       actions: read # lists the Release workflow's runs
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Gate fixture tests
-        run: tools/tests/ci-tools.sh
-      - name: Prince .env check tests
-        run: tools/tests/env-check.sh
-      - name: File storage redaction tests
-        run: tools/tests/file-storage-entrypoint.sh
-      - name: Ticket script tests
-        run: tools/tests/ticket-tools.sh
-      - name: PR script tests
-        run: tools/tests/pr-tools.sh
-      - name: Compose image-name check tests
-        run: tools/tests/check-compose-images.sh
-      # Real containers: the edge from Edge/ in front of two stub upstreams (about 3 minutes). Only when something besides
+      - name: No test filter is set
+        run: |
+          if [ -n "${TEST_FILTER:-}" ]; then
+            echo "TEST_FILTER is set in CI: a filtered run is not a verdict on the suites"
+            exit 1
+          fi
+          if [ -n "${RUN_ALL_DIR:-}" ]; then
+            echo "RUN_ALL_DIR is set in CI: the runner would run other suites than the repository's"
+            exit 1
+          fi
+      # The tool suites side by side (gate fixtures, Prince .env check, file storage redaction, ticket, PR and worktree scripts,
+      # Compose image names, repository settings, the runner's own tests), then the edge suite alone: real containers, the edge
+      # from Edge/ in front of two stub upstreams (about 1.5 minutes). The edge suite runs only when something besides
       # Markdown changed; the smoke against the real Prince stack (EDGE_SMOKE=1) runs at review, not here.
-      - name: Edge proxy tests
-        if: needs.changes.outputs.code == 'true'
-        run: tools/tests/edge.sh
+      - name: Tool tests
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          if [ "$CODE" = true ]; then
+            tools/tests/run-all.sh
+          else
+            tools/tests/run-all.sh --no-edge
+          fi
       - name: Every job did what this change calls for
         env:
           NEEDS: ${{ toJSON(needs) }}

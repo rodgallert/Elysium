@@ -41,7 +41,7 @@ Each service also carries its own `CLAUDE.md` with conventions specific to that 
 **Prerequisites**: Docker and Docker Compose. Nothing else needs to be installed locally.
 
 ```bash
-# once per machine start: the edge proxy, the only thing that publishes a host port (127.0.0.1 and [::1], port 80)
+# once per machine start: the edge proxy, the only thing that publishes a host port for the application (127.0.0.1 and [::1], port 80; the Silo console stays on 127.0.0.1:9001 until #79)
 docker compose -f ../Edge/docker-compose.yml up -d --wait
 cp .env.example .env
 docker compose up --build
