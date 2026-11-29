@@ -706,13 +706,71 @@ depjson=""
 dep_is() { # id, name, jq filter that must be true
     require "$1" "$2" "$(jq -e "$3" <<<"${depjson:-null}" >/dev/null 2>&1 && echo 0 || echo 1)" "${depjson:-no .github/dependabot.yml, or no yq to read it}"
 }
-dep_is "#83-AC5" "dependabot.yml is version 2 with exactly one update entry" '.version == 2 and (.updates | length) == 1'
-dep_is "#83-AC5" "the entry is the github-actions ecosystem" '.updates[0]["package-ecosystem"] == "github-actions"'
+dep_is "#83-AC5" "dependabot.yml is version 2 with exactly one github-actions entry" '.version == 2 and ([.updates[] | select(.["package-ecosystem"] == "github-actions")] | length) == 1'
+dep_is "#83-AC5" "the first entry is the github-actions ecosystem" '.updates[0]["package-ecosystem"] == "github-actions"'
 dep_is "#83-AC5" "it reads / and every composite action under .github/actions" '.updates[0].directories == ["/", "/.github/actions/*"] and (.updates[0] | has("directory") | not)'
 dep_is "#83-AC5" "the schedule is weekly" '.updates[0].schedule.interval == "weekly"'
 dep_is "#83-AC5" "one group takes every action update" '(.updates[0].groups | length) == 1 and ((.updates[0].groups | to_entries[0].value.patterns) == ["*"])'
 dep_is "#83-AC5" "the cooldown is 14 days" '.updates[0].cooldown["default-days"] == 14'
 dep_is "#83-AC5" "at most 5 open pull requests" '.updates[0]["open-pull-requests-limit"] == 5'
+# #143-AC1 the whole file is pinned: two entries, the github-actions one as before, the npm one as an exact object, so
+# anything added (a third ecosystem, registries, target-branch, ignore, allow, ...) fails here until the spec changes
+frontends_dir="Prince/Frontend"
+gha_entry='{"package-ecosystem":"github-actions","directories":["/","/.github/actions/*"],"schedule":{"interval":"weekly"},"open-pull-requests-limit":5,"cooldown":{"default-days":14},"groups":{"actions":{"patterns":["*"]}}}'
+npm_rest='{"package-ecosystem":"npm","schedule":{"interval":"weekly"},"open-pull-requests-limit":0,"groups":{"npm-security":{"applies-to":"security-updates","patterns":["*"]}}}'
+npm_check() { # json, root of the tree to compare with; prints one line per problem, nothing when the file is right
+    local j="$1" r="$2" listed d f
+    jq -e '(keys | sort) == ["updates","version"] and .version == 2' <<<"$j" >/dev/null 2>&1 || echo "top-level keys are not exactly version and updates"
+    jq -e '(.updates | length) == 2' <<<"$j" >/dev/null 2>&1 || echo "updates does not hold exactly two entries"
+    jq -e --argjson g "$gha_entry" '[.updates[] | select(.["package-ecosystem"] == "github-actions")] == [$g]' <<<"$j" >/dev/null 2>&1 \
+        || echo "the github-actions entry changed"
+    jq -e --argjson n "$npm_rest" '[.updates[] | select(.["package-ecosystem"] == "npm")] | length == 1 and (.[0] | del(.directories)) == $n' <<<"$j" >/dev/null 2>&1 \
+        || echo "the npm entry is not exactly the expected one"
+    listed="$(jq -r '[.updates[] | select(.["package-ecosystem"] == "npm")][0].directories[]?' <<<"$j" 2>/dev/null)"
+    while IFS= read -r d; do
+        [ -n "$d" ] && [ ! -d "$r$d" ] && echo "listed directory does not exist: $d"
+    done <<<"$listed"
+    for f in "$r/$frontends_dir"/*/; do
+        [ -d "$f" ] || continue
+        grep -qxF "/$frontends_dir/$(basename "$f")" <<<"$listed" || echo "frontend not listed: /$frontends_dir/$(basename "$f")"
+    done
+}
+npm_is() { # name, expected output of npm_check on the repository's own file
+    local got
+    got="$(npm_check "${depjson:-null}" "$root")"
+    require "#143-AC1" "$1" "$([ "$got" = "$2" ] && echo 0 || echo 1)" "${got:-no problem found}"
+}
+npm_is "the file has two entries, the npm one is exact and lists every frontend folder" ""
+dep_is "#143-AC1" "the npm entry has the four frontend directories" \
+    '[.updates[] | select(.["package-ecosystem"] == "npm")][0].directories == ["/Prince/Frontend/prince-checkout-react","/Prince/Frontend/prince-checkout-vue","/Prince/Frontend/prince-core-react","/Prince/Frontend/prince-core-vue"]'
+npm_fixture() { # name, expected output, jq filter applied to the fixture file ("." for none), extra folder to create ("" for none)
+    local fx="$work/npmfx" j got
+    rm -rf "$fx"
+    mkdir -p "$fx/$frontends_dir"/{a,b}
+    [ -z "$4" ] || mkdir -p "$fx/$frontends_dir/$4"
+    j="$(jq -c --argjson g "$gha_entry" --argjson n "$npm_rest" -n \
+        '{version: 2, updates: [$g, ($n + {directories: ["/Prince/Frontend/a", "/Prince/Frontend/b"]})]}' | jq -c "$3")"
+    got="$(npm_check "$j" "$fx")"
+    require "${5:-#143-AC1.1}" "$1" "$([ "$got" = "$2" ] && echo 0 || echo 1)" "${got:-no problem found}"
+}
+npm_fixture "a fixture that matches its folders passes" "" "." ""
+npm_fixture "a listed directory that does not exist fails" "listed directory does not exist: /Prince/Frontend/ghost" \
+    '.updates[1].directories += ["/Prince/Frontend/ghost"]' ""
+npm_fixture "a fifth frontend that is not listed fails, naming the folder" "frontend not listed: /Prince/Frontend/fifth" "." "fifth"
+npm_fixture "a third ecosystem fails" "updates does not hold exactly two entries" \
+    '.updates += [{"package-ecosystem":"docker","directory":"/","schedule":{"interval":"weekly"}}]' "" "#143-AC1"
+npm_fixture "registries on the npm entry fail" "the npm entry is not exactly the expected one" \
+    '.updates[1].registries = ["corp"]' "" "#143-AC1"
+npm_fixture "target-branch on the npm entry fails" "the npm entry is not exactly the expected one" \
+    '.updates[1]["target-branch"] = "dev"' "" "#143-AC1"
+npm_fixture "ignore on the npm entry fails" "the npm entry is not exactly the expected one" \
+    '.updates[1].ignore = [{"dependency-name":"*"}]' "" "#143-AC1"
+npm_fixture "allow on the npm entry fails" "the npm entry is not exactly the expected one" \
+    '.updates[1].allow = [{"dependency-name":"x"}]' "" "#143-AC1"
+npm_fixture "a top-level key other than version and updates fails" "top-level keys are not exactly version and updates" \
+    '.registries = {}' "" "#143-AC1"
+npm_fixture "a changed github-actions entry fails" "the github-actions entry changed" \
+    '.updates[0]["open-pull-requests-limit"] = 10' "" "#143-AC1"
 doc="$root/Docs/workflow.md"
 for phrase in 'tools/check-action-pins.sh' 'tools/check-workflow-permissions.sh' 'permissions: {}' 'ubuntu-24.04' \
     'full-length commit SHA' '.github/dependabot.yml' 'action-pins' 'by hand'; do
