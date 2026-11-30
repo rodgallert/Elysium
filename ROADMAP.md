@@ -64,7 +64,7 @@ Prince runs as two isolated stacks, production and development, behind one loopb
 - [ ] CI env-check under busybox (#80)
 - [ ] `mem_limit` at 2x the measured peak (#81)
 
-**Moved out:** `/ready` endpoints and the Prince carry-over list go to the Prince design sprint; token
+**Moved out:** `/ready` endpoints and the Prince carry-over list go to Phase 5 (Prince build); token
 401 across environments, CORS and sign-in isolation go to Phase 2 (Masquerade) as test debt, written as skipped
 cases that name their precondition; the real shared-service reference counting goes to the first
 shared-service compose (its acceptance list is in `Docs/environments-design.md`).
@@ -78,10 +78,9 @@ production answering 200; a missing key is refused before any container starts.
 Prince is designed first, as a small v0.1 design, not a full product specification
 (`Docs/workflow.md`, "Product-first design"). The design is a document in `Prince/Docs/`.
 
-- [ ] Scope: what Prince v0.1 is and is not
+- [ ] Scope: what Prince v0.1 is and is not, and which data Prince owns (replacing the single shared database in `Prince/CLAUDE.md`)
 - [ ] Main flows: the few user flows that decide what the shared services must offer (sign-in, a producer's content and sales, a withdrawal)
-- [ ] Service list: the shared services Prince v0.1 needs, and for each one what Prince expects from it and the minimum scope for v0.1, split into missing services and changes to existing ones, each change marked additive or breaking, with each expectation stated in product-neutral terms and every rule specific to Prince kept for its BFF
-- [ ] Prince's own carry-over: the open items from the Phase 0 review that belong to Prince (jobs admin login, Dockerfile layers, `/ready` endpoints, the single shared database in `Prince/CLAUDE.md`), each fixed, scheduled or dropped
+- [ ] Service list: the shared services Prince v0.1 needs and what it expects from each (rules in `Docs/workflow.md`, "Product-first design")
 
 **Done when:** the PO approves the design and its service list. The phases after this one are
 provisional until then; the approved list sets their scope and order.
@@ -126,7 +125,7 @@ first events. Each further service Prince's design lists gets a phase of its own
 Prince's backend-for-frontend signs users in through Masquerade and moves producer balances and
 withdrawals onto Harpy; the frontends use the BFF. The frontends move to Material 3 (Vuetify 4; the
 chosen React library), themed from the shared design tokens, with i18n catalogues and the account
-preferences (theme, language). The BFF holds Prince's own rules.
+preferences (theme, language). The BFF holds Prince's own rules. Also from the Phase 0 review: the jobs admin login, Dockerfile layers and `/ready` endpoints.
 
 ## Hardening
 

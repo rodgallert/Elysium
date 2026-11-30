@@ -280,5 +280,5 @@ precondition, and recorded in the "Moved out" paragraph of the Environments phas
 - token rejected across environments (a dev token gets `401` from production), CORS and sign-in
   isolation: **Phase 2** (Masquerade) test debt; the precondition is a running Masquerade with sign-in, which
   doesn't exist yet;
-- `/ready` endpoints and the Prince carry-over list: the **Prince design sprint**;
+- `/ready` endpoints and the Prince carry-over list: **Phase 5** (Prince build);
 - the real reference counting (section 8): the **first shared-service compose**.
