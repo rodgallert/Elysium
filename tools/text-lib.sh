@@ -4,6 +4,8 @@
 #
 #   source "$(dirname "${BASH_SOURCE[0]}")/text-lib.sh"
 #
+# Removal repeats until nothing is left to remove, so a control cut in two by another (C2 01 9B) never reassembles.
+#
 # text_clean [<text>]   the text (or stdin, when no argument is given) without CR, NUL, C0 controls (TAB included) and DEL,
 #                       C1 controls (U+0080 to U+009F), ESC, CSI sequences (ESC [ ...) and OSC sequences (ESC ] ... ended by
 #                       BEL or ESC \). A newline is kept: text_line is the one that refuses it. Always succeeds.
@@ -20,13 +22,15 @@ text_clean() {
     else
         cat
     fi |
-        LC_ALL=C tr -d '\000\r' |
+        LC_ALL=C tr -d '\000-\006\010\011\013-\032\034-\037\177' |
         LC_ALL=C sed -E \
-            -e 's/\x1b\][^\x07\x1b]*(\x07|\x1b\\)?//g' \
-            -e 's#\x1b\[[0-9:;<=>?]*[ -/]*[@-~]?##g' \
-            -e 's#\x1b[ -/]*[0-~]?##g' \
-            -e 's/\xc2[\x80-\x9f]//g' |
-        LC_ALL=C tr -d '\001-\011\013\014\016-\037\177'
+            -e ':a' \
+            -e 's/\x1b\][^\x07\x1b]*(\x07|\x1b\\)?//' -e 'ta' \
+            -e 's#\x1b\[[0-9:;<=>?]*[ -/]*[@-~]?##' -e 'ta' \
+            -e 's#\x1b[ -/]*[0-~]?##' -e 'ta' \
+            -e 's/\xc2[\x80-\x9f]//' -e 'ta' |
+        LC_ALL=C tr -d '\007\033' |
+        LC_ALL=C sed -E -e ':a' -e 's/\xc2[\x80-\x9f]//' -e 'ta'
 }
 
 text_line() {

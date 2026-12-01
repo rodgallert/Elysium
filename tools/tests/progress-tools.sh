@@ -381,17 +381,17 @@ test_ac2_5_concurrency() {
     new_wt feat/149-conc
     p init
     local i
-    for i in 1 2 3 4 5 6 7 8; do
-        PROGRESS_LOCK_TRIES=200 runp "$work/c$i" done "parallel $i" &
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        PROGRESS_LOCK_TRIES=600 runp "$work/c$i" done "parallel $i" &
     done
     wait
-    rc="$(cat "$work"/c?.rc | tr '\n' ' ')"
-    err="$(cat "$work"/c?.err)"
-    check "#149-AC2.5 eight writes at once: all exit 0" bash -c 'cat '"$work"'/c?.rc | sort -u | tr -d "\n" | grep -qx 0'
-    for i in 1 2 3 4 5 6 7 8; do
+    rc="$(cat "$work"/c?.rc "$work"/c??.rc | tr '\n' ' ')"
+    err="$(cat "$work"/c?.err "$work"/c??.err)"
+    check "#149-AC2.5 twelve writes at once: all exit 0" bash -c 'cat '"$work"'/c?.rc '"$work"'/c??.rc | sort -u | tr -d "\n" | grep -qx 0'
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         check "#149-AC2.5 the write 'parallel $i' is in the file" has_text "parallel $i"
     done
-    check "#149-AC2.5 exactly eight entries" eq "$(section Done | grep -c '^- ')" 8
+    check "#149-AC2.5 exactly twelve entries" eq "$(section Done | grep -c '^- ')" 12
     check "#149-AC2.5 no lock or temp file is left" no_temp_files
 
     local lock
@@ -520,6 +520,56 @@ test_ac3_3_rewritten() {
     check "#149-AC3.3 and it is reported" says "no longer reachable"
 }
 
+test_ac3_3_long_history() {
+    # a long history: grep -q on a pipe from git log ends early and git dies of SIGPIPE (141), which pipefail reports
+    new_wt feat/149-long
+    p init
+    local i
+    {
+        for i in $(seq 1 20000); do
+            printf 'commit refs/heads/feat/149-long\ncommitter t <t@example.invalid> %s +0000\ndata 3\nc%s\n' "$((1000000 + i))" "$((i % 10))"
+            [ "$i" -ne 1 ] || printf 'from refs/heads/feat/149-long\n'
+            printf '\n'
+        done
+    } >"$work/stream"
+    gw fast-import --quiet --force <"$work/stream" 2>/dev/null
+    gw reset -q --hard feat/149-long
+    wcommit "feat: tip subject"
+    p done "at the tip"
+    GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" gw commit -q --amend --no-edit --date "2020-01-01T00:00:00Z"
+    p check
+    check "#149-AC3.3 with 20000 commits behind the tip, a rewritten SHA is still reported, not an error (exit 0)" rc_is 0
+    check "#149-AC3.3 and reported" says "no longer reachable"
+    p check
+    p check
+    check "#149-AC3.3 repeatedly" rc_is 0
+}
+
+test_ac3_decoy_tag() {
+    new_wt feat/149-decoy
+    p init
+    wcommit "feat: gone"
+    p done "work"
+    local old
+    old=$(sed -n 's/^- [^ ]* \([0-9a-f]*\): work$/\1/p' "$note")
+    gw reset -q --hard HEAD~1
+    gw tag "$old" HEAD
+    gw branch "${old}x" HEAD 2>/dev/null
+    p check
+    check "#149-AC3 a tag named like the Done SHA does not make a commit that is gone count (exit 1)" rc_is 1
+    check "#149-AC3 and the SHA is reported as not in the branch" says "not in the branch"
+}
+
+test_ac2_leftover_temp() {
+    new_wt feat/149-leftover
+    p init
+    wcommit "feat: x"
+    printf 'copy of the note\n' >"$wt/.progress.md.AbC123"
+    check "#149-AC2.6 a temp file left by a killed write is git-ignored" eq "$(gw status --porcelain)" ""
+    p done "after a kill"
+    check "#149-AC2.6 and does not make the next entry read uncommitted" matches "^- $ts_re $(short): after a kill\$"
+}
+
 test_ac3_running() {
     new_wt feat/149-run
     p init
@@ -617,7 +667,7 @@ test_lint() {
 }
 
 all_tests=(test_ac1_init test_ac1_1_inputs test_ac1_files test_ac2_done test_ac2_1_inputs test_ac2_2_boundaries test_ac2_3_state test_ac2_4_time \
-    test_ac2_5_concurrency test_ac2_6_partial test_ac3_show test_ac3_check test_ac3_3_rewritten test_ac3_running test_ac3_data_not_code test_ac4_docs test_lint)
+    test_ac2_5_concurrency test_ac2_6_partial test_ac3_show test_ac3_check test_ac3_3_rewritten test_ac3_3_long_history test_ac3_decoy_tag test_ac2_leftover_temp test_ac3_running test_ac3_data_not_code test_ac4_docs test_lint)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
     echo "== $fn"

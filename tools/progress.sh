@@ -60,7 +60,7 @@ clear=0
 case "$cmd" in
     init)
         if [ "$#" -gt 0 ]; then
-            [ "$#" -eq 2 ] && [ "$1" = --issue ] || usage
+            if ! { [ "$#" -eq 2 ] && [ "$1" = --issue ]; }; then usage; fi
             issue="$2"
             [[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || {
                 echo "$name_of_script: --issue needs a ticket number (digits, no leading zero): [$(show_safe "$issue")]" >&2
@@ -137,9 +137,13 @@ if [ "$cmd" = check ]; then
         re='^- [^ ]+ (HEAD )?([0-9a-f]{4,40})( \+ uncommitted)?: '
         if [[ "$entry_line" =~ $re ]]; then
             sha="${BASH_REMATCH[2]}"
-            if g merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+            # commits only (a tag or branch named like the SHA must not count), read into variables first: a pipe into
+            # grep -q ends early and git then dies of SIGPIPE, which pipefail turns into a failure
+            revs="$(g rev-list HEAD 2>/dev/null)"
+            subjects="$(g log --format=%s HEAD 2>/dev/null)"
+            if grep -q -- "^$sha" <<<"$revs"; then
                 :
-            elif [ -n "$entry_subject" ] && g log --format=%s HEAD 2>/dev/null | grep -Fxq -- "$entry_subject"; then
+            elif [ -n "$entry_subject" ] && grep -Fxq -- "$entry_subject" <<<"$subjects"; then
                 echo "$name_of_script: note: $sha is no longer reachable (rebased, amended or merged), but a commit with the same message is on the branch"
             else
                 problem "the last Done SHA $sha is not in the branch"
@@ -213,19 +217,21 @@ try_create_lock() {
 }
 take_lock() {
     local tries="${PROGRESS_LOCK_TRIES:-100}" i owner empty=0
-    [[ "$tries" =~ ^[0-9]+$ ]] && [ "$tries" -ge 1 ] || tries=100
+    if ! [[ "$tries" =~ ^[0-9]+$ ]] || [ "$tries" -lt 1 ]; then tries=100; fi
+    [ -w "$gitdir" ] || refuse "cannot create the lock $lockfile ($gitdir is not writable); nothing was changed"
     for ((i = 0; i < tries; i++)); do
         if try_create_lock; then
             holding=1
             return 0
         fi
-        if [ ! -e "$lockfile" ] && [ ! -L "$lockfile" ]; then
-            refuse "cannot create the lock $lockfile ($gitdir is not writable?); nothing was changed"
+        # the create failed: the lock is held, or its holder has just released it. Nothing here refuses on a lock that
+        # vanishes (it is only read; a read that fails is a lock that is gone, so try again within the bounded wait)
+        if [ -L "$lockfile" ]; then
+            refuse "$lockfile is a symlink; remove it (rm $lockfile) and run again"
         fi
-        owner="$(cat "$lockfile" 2>/dev/null)" || {
-            # released between the check and the read: try again
-            [ -e "$lockfile" ] || continue
-            refuse "the lock $lockfile cannot be read; if no progress.sh run is active, remove it (rm $lockfile) and run again"
+        owner="$(cat -- "$lockfile" 2>/dev/null)" || {
+            sleep 0.05
+            continue
         }
         if [ -z "$owner" ]; then
             # a run may be between creating the file and writing its pid
