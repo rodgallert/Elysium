@@ -3,7 +3,7 @@
 # fixed format, so work cut off by a usage limit resumes from the note instead of being redone, whoever picks it up. The file
 # is git-ignored and local: no network, no gh call.
 #
-# Usage: tools/progress.sh init [--issue <n>]
+# Usage: tools/progress.sh init --issue <n>
 #        tools/progress.sh done "<text>"
 #        tools/progress.sh next "<text>" | decide "<text>"
 #        tools/progress.sh running <container:name|network:name>... | running --clear
@@ -12,8 +12,8 @@
 # Exit codes: 0 done, 1 refused or failed (the last line says why; for `check`, the note is stale), 2 usage.
 #
 # init       creates the note with the ticket number, the branch and the sections Done, Next, Decisions and Running. The ticket
-#            number is the number in the branch name (feat/149-slug, 149-slug); --issue <n> gives or overrides it. A branch
-#            without a number (hotfix/..., chore/...) is refused unless --issue is given; a bare "#" is never written. Refused
+#            number comes only from --issue <n> (a positive number); it is never read from the branch name. Without it init
+#            refuses and names the branch; a bare "#" is never written. Refused
 #            outside a worktree under <repository>/.claude/worktrees/ (the main working copy included), on a detached HEAD,
 #            when the note exists, and when .progress.md is a symlink. A note that git tracks draws a warning.
 # done       appends `- <UTC time> <short SHA>: <text>` to Done, and a `  commit: <subject>` line (what `check` falls back on
@@ -39,7 +39,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/text-lib.sh"
 
 usage() {
-    echo "Usage: $name_of_script init [--issue <n>] | done \"<text>\" | next \"<text>\" | decide \"<text>\" | running <container:name|network:name>... | running --clear | show | check" >&2
+    echo "Usage: $name_of_script init --issue <n> | done \"<text>\" | next \"<text>\" | decide \"<text>\" | running <container:name|network:name>... | running --clear | show | check" >&2
     exit 2
 }
 refuse() { # one line on stderr, exit 1
@@ -317,13 +317,7 @@ case "$cmd" in
         [ ! -e "$note" ] || refuse "$note already exists; it is never overwritten"
         branch="$(g symbolic-ref --quiet --short HEAD 2>/dev/null)" || refuse "detached HEAD: a ticket worktree is on its branch; check the branch out first"
         branch_shown="$(text_line "$branch")" || refuse "the branch name holds a newline"
-        if [ -z "$issue" ]; then
-            if [[ "$branch" =~ (^|/)([1-9][0-9]{0,8})(-|/|$) ]]; then
-                issue="${BASH_REMATCH[2]}"
-            else
-                refuse "the branch $branch_shown has no issue number; run init --issue <n>"
-            fi
-        fi
+        [ -n "$issue" ] || refuse "the ticket number is not read from the branch name ($branch_shown): run init --issue <n>"
         render() {
             printf '# Progress note\nTicket: #%s\nBranch: %s\n## Done\n## Next\n## Decisions\n## Running\n' "$issue" "$branch_shown"
         }

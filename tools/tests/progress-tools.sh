@@ -117,49 +117,40 @@ ts_re='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
 # ---- #149-AC1: init -----------------------------------------------------------------------------------------------
 
 test_ac1_init() {
-    new_wt feat/149-progress
-    p init
+    new_wt feat/progress
+    p init --issue 149
     check "#149-AC1 init exits 0" rc_is 0
     check "#149-AC1 init creates .progress.md at the worktree root" test -f "$note"
-    check "#149-AC1 the note carries the ticket number from the branch" has_line "Ticket: #149"
-    check "#149-AC1 the note carries the branch" has_line "Branch: feat/149-progress"
+    check "#149-AC1 the note carries the ticket number given with --issue" has_line "Ticket: #149"
+    check "#149-AC1 the note carries the branch" has_line "Branch: feat/progress"
     check "#149-AC1 the four sections, in order: Done, Next, Decisions, Running" eq "$(grep '^## ' "$note" | tr '\n' ' ')" "## Done ## Next ## Decisions ## Running "
     check "#149-AC1 init says which file it wrote" says ".progress.md"
     check "#149-AC1 the note is git-ignored (nothing to commit)" eq "$(gw status --porcelain)" ""
 
-    p init
+    p init --issue 149
     check "#149-AC1.3 a second init refuses (exit 1)" rc_is 1
     check "#149-AC1.3 and names the existing note" says ".progress.md"
     printf 'custom\n' >>"$note"
     cp "$note" "$work/before"
-    p init
-    check "#149-AC1.3 an existing note is never overwritten" eq "$(cat "$note")" "$(cat "$work/before")"
     p init --issue 5
-    check "#149-AC1.3 --issue does not override an existing note (exit 1)" rc_is 1
+    check "#149-AC1.3 an existing note is never overwritten" eq "$(cat "$note")" "$(cat "$work/before")"
+    check "#149-AC1.3 a different --issue does not override an existing note (exit 1)" rc_is 1
 
-    new_wt feat/x
-    p init --issue 7
-    check "#149-AC1 --issue gives the ticket number for a branch without one" has_line "Ticket: #7"
-    check "#149-AC1 --issue exits 0" rc_is 0
-    new_wt feat/149-a
-    p init --issue 8
-    check "#149-AC1 --issue wins over the number in the branch name" has_line "Ticket: #8"
-    new_wt feat/2fa-login
-    p init
-    check "#149-AC1 a digit prefix that is not a number segment (2fa) is no ticket number" rc_is 1
-    new_wt 12-slug
-    p init
-    check "#149-AC1 a branch that starts with the number works" has_line "Ticket: #12"
-
-    for b in hotfix/db-lock chore/tidy; do
+    # the number is never read from the branch name: digits in a name (a number first, or after the type) are no ticket
+    for b in feat/149-slug 12-slug fix/404-page feat/2fa-login hotfix/db-lock chore/tidy; do
         new_wt "$b"
         p init
-        check "#149-AC1 init on $b (no issue number) refuses with exit 1" rc_is 1
+        check "#149-AC1 init on $b without --issue refuses with exit 1" rc_is 1
         check "#149-AC1 and names the branch $b" says "$b"
-        check "#149-AC1 and tells about --issue" says "--issue"
-        check "#149-AC1 and writes no note" no_note
+        check "#149-AC1 and says to pass --issue <n>" says "--issue <n>"
+        check "#149-AC1 and writes no note, so never a bare #" no_note
     done
-    for bad in '' abc 0 -1 '1;x' '1 2' '007x' '12345678901234567890' '$(touch X)'; do
+    new_wt fix/404-page
+    p init --issue 8
+    check "#149-AC1 --issue gives the number on a digit-leading slug (fix/404-page): #8, not #404" has_line "Ticket: #8"
+    check "#149-AC1 and the note holds no #404" lacks_text "#404"
+    new_wt feat/y
+    for bad in '' abc 0 -1 '1;x' '1 2' '007x' '12345678901234567890' '$(touch X)' '#5' '5.0'; do
         p init --issue "$bad"
         check "#149-AC1 --issue [$bad] is refused" bash -c '[ "'"$rc"'" -eq 1 ] || [ "'"$rc"'" -eq 2 ]'
         check "#149-AC1 --issue [$bad] writes no note, and never a bare #" no_note
@@ -177,7 +168,7 @@ test_ac1_init() {
 
 test_ac1_1_inputs() {
     new_wt feat/149-in
-    PCWD="$repo" p init
+    PCWD="$repo" p init --issue 149
     check "#149-AC1.1 run from the main working copy it refuses (exit 1)" rc_is 1
     check "#149-AC1.1 and says to use a worktree under .claude/worktrees/" says ".claude/worktrees/"
     check "#149-AC1.1 and writes no note in the main copy" test ! -e "$repo/.progress.md"
@@ -187,7 +178,7 @@ test_ac1_1_inputs() {
     check "#149-AC1.1 show from the main copy refuses too (exit 1)" rc_is 1
 
     mkdir -p "$wt/sub/deeper"
-    PCWD="$wt/sub/deeper" p init
+    PCWD="$wt/sub/deeper" p init --issue 149
     check "#149-AC1.1 from a subdirectory of the worktree init succeeds" rc_is 0
     check "#149-AC1.1 and writes at the worktree root" test -f "$note"
     check "#149-AC1.1 and not in the subdirectory" test ! -e "$wt/sub/deeper/.progress.md"
@@ -196,17 +187,17 @@ test_ac1_1_inputs() {
 
     new_wt feat/149-det
     gw checkout -q --detach
-    p init
+    p init --issue 149
     check "#149-AC1.1 on a detached HEAD init refuses (exit 1)" rc_is 1
     check "#149-AC1.1 and says detached" says "detached"
     check "#149-AC1.1 and writes no note" no_note
 
     mkdir -p "$work/plain"
-    PCWD="$work/plain" p init
+    PCWD="$work/plain" p init --issue 149
     check "#149-AC1.1 outside any repository it refuses (exit 1)" rc_is 1
     new_wt feat/149-other
     "$real_git" -C "$repo" worktree add -q -b feat/outside "$work/outside-wt" 2>/dev/null
-    PCWD="$work/outside-wt" p init
+    PCWD="$work/outside-wt" p init --issue 149
     check "#149-AC1.1 a worktree that is not under .claude/worktrees/ is refused (exit 1)" rc_is 1
     check "#149-AC1.1 and gets no note" test ! -e "$work/outside-wt/.progress.md"
 }
@@ -215,7 +206,7 @@ test_ac1_files() {
     new_wt feat/149-link
     echo precious >"$work/target"
     ln -s "$work/target" "$note"
-    p init
+    p init --issue 149
     check "#149-AC1 a symlinked .progress.md is refused (exit 1)" rc_is 1
     check "#149-AC1 and says symlink" says "symlink"
     check "#149-AC1 and the link's target is untouched" eq "$(cat "$work/target")" precious
@@ -225,7 +216,7 @@ test_ac1_files() {
     p show
     check "#149-AC1 show refuses a symlinked note (exit 1)" rc_is 1
     ln -sf "$work/nowhere" "$note"
-    p init
+    p init --issue 149
     check "#149-AC1 a dangling symlink is refused too (exit 1)" rc_is 1
     check "#149-AC1 and nothing is created through it" test ! -e "$work/nowhere"
 
@@ -234,12 +225,12 @@ test_ac1_files() {
     gw add -f .progress.md
     gw commit -qm "oops, tracked"
     rm "$note"
-    p init
+    p init --issue 149
     check "#149-AC1 a tracked .progress.md draws a warning" says "tracked"
     check "#149-AC1 and the warning says to untrack it" says "git rm --cached"
     check "#149-AC1 init still writes the note (exit 0)" rc_is 0
     new_wt feat/149-fresh
-    p init
+    p init --issue 149
     check "#149-AC1 no warning when the file is not tracked" silent_on "tracked"
 }
 
@@ -247,7 +238,7 @@ test_ac1_files() {
 
 test_ac2_done() {
     new_wt feat/149-done
-    p init
+    p init --issue 149
     wcommit "feat: first"
     p done "tests added"
     check "#149-AC2 done exits 0" rc_is 0
@@ -283,7 +274,7 @@ test_ac2_done() {
 
 test_ac2_1_inputs() {
     new_wt feat/149-text
-    p init
+    p init --issue 149
     for cmd in done next decide; do
         p "$cmd" ""
         check "#149-AC2.1 $cmd with empty text is refused (exit 1)" rc_is 1
@@ -335,7 +326,7 @@ test_ac2_1_inputs() {
 
 test_ac2_2_boundaries() {
     new_wt feat/149-many
-    p init
+    p init --issue 149
     local i
     for i in $(seq 1 200); do
         p done "entry $i"
@@ -349,7 +340,7 @@ test_ac2_2_boundaries() {
 
 test_ac2_3_state() {
     new_wt feat/149-dirty
-    p init
+    p init --issue 149
     wcommit "feat: base"
     p done "clean"
     check "#149-AC2.3 a clean tree: no uncommitted note" lacks_text "uncommitted: clean"
@@ -368,7 +359,7 @@ test_ac2_3_state() {
 
 test_ac2_4_time() {
     new_wt feat/149-time
-    p init
+    p init --issue 149
     TZ=Asia/Tokyo p done "tz"
     check "#149-AC2.4 the time is UTC ISO 8601 with a Z" matches "^- $ts_re [0-9a-f]+: tz\$"
     local t now
@@ -379,7 +370,7 @@ test_ac2_4_time() {
 
 test_ac2_5_concurrency() {
     new_wt feat/149-conc
-    p init
+    p init --issue 149
     local i
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         PROGRESS_LOCK_TRIES=600 runp "$work/c$i" done "parallel $i" &
@@ -414,7 +405,7 @@ test_ac2_5_concurrency() {
 
 test_ac2_6_partial() {
     new_wt feat/149-fail
-    p init
+    p init --issue 149
     p done "keep me"
     cp "$note" "$work/before"
     PROGRESS_MV_FAIL=1 p done "lost"
@@ -435,7 +426,7 @@ test_ac2_6_partial() {
         check "#149-AC2.6 and no temp file is left" no_temp_files
     fi
     new_wt feat/149-fail-init
-    PROGRESS_MV_FAIL=1 p init
+    PROGRESS_MV_FAIL=1 p init --issue 149
     check "#149-AC2.6 a failed init writes no note (exit 1)" rc_is 1
     check "#149-AC2.6 and leaves no temp file" no_temp_files
     check "#149-AC2.6 and no note" no_note
@@ -457,7 +448,7 @@ test_ac3_show() {
     p check
     check "#149-AC3.1 check without a note exits 1" rc_is 1
     check "#149-AC3.1 and says the same" says "no progress note; run init"
-    p init
+    p init --issue 149
     wcommit "feat: s"
     p done "shown entry"
     p show
@@ -468,7 +459,7 @@ test_ac3_show() {
 
 test_ac3_check() {
     new_wt feat/149-check
-    p init
+    p init --issue 149
     p check
     check "#149-AC3 check on a fresh note (no Done entry, nothing running) passes (exit 0)" rc_is 0
     wcommit "feat: one"
@@ -485,7 +476,7 @@ test_ac3_check() {
     check "#149-AC3 and says it is not in the branch" says "not in the branch"
 
     new_wt feat/149-check2
-    p init
+    p init --issue 149
     wcommit "feat: tip"
     p done "at tip"
     gw reset -q --hard HEAD~1
@@ -496,7 +487,7 @@ test_ac3_check() {
 
 test_ac3_3_rewritten() {
     new_wt feat/149-rebase
-    p init
+    p init --issue 149
     wcommit "feat: keeps its message"
     p done "before rebase"
     local old
@@ -509,7 +500,7 @@ test_ac3_3_rewritten() {
     check "#149-AC3.3 and says it was rewritten or merged" says "no longer reachable"
 
     new_wt feat/149-merged
-    p init
+    p init --issue 149
     wcommit "feat: merged work"
     p done "merged one"
     # main takes the same work under another SHA (a squash or cherry-pick) and the branch merges it back
@@ -523,7 +514,7 @@ test_ac3_3_rewritten() {
 test_ac3_3_long_history() {
     # a long history: grep -q on a pipe from git log ends early and git dies of SIGPIPE (141), which pipefail reports
     new_wt feat/149-long
-    p init
+    p init --issue 149
     local i base
     base=$(gw rev-parse HEAD)
     {
@@ -550,7 +541,7 @@ test_ac3_3_long_history() {
 
 test_ac2_unwritable_gitdir() {
     new_wt feat/149-nowrite
-    p init
+    p init --issue 149
     cp "$note" "$work/before"
     local gd
     gd="$(gw rev-parse --absolute-git-dir)"
@@ -566,7 +557,7 @@ test_ac2_unwritable_gitdir() {
 
 test_ac3_decoy_tag() {
     new_wt feat/149-decoy
-    p init
+    p init --issue 149
     wcommit "feat: gone"
     p done "work"
     local old
@@ -581,7 +572,7 @@ test_ac3_decoy_tag() {
 
 test_ac2_leftover_temp() {
     new_wt feat/149-leftover
-    p init
+    p init --issue 149
     wcommit "feat: x"
     printf 'copy of the note\n' >"$wt/.progress.md.AbC123"
     check "#149-AC2.6 a temp file left by a killed write is git-ignored" eq "$(gw status --porcelain)" ""
@@ -591,7 +582,7 @@ test_ac2_leftover_temp() {
 
 test_ac3_running() {
     new_wt feat/149-run
-    p init
+    p init --issue 149
     printf 'web\ndb\n' >"$sd/containers"
     printf 'net1\nbridge\n' >"$sd/networks"
     p running container:web network:net1
@@ -639,7 +630,7 @@ test_ac3_running() {
 
 test_ac3_data_not_code() {
     new_wt feat/149-hostile
-    p init
+    p init --issue 149
     : >"$sd/containers"
     local evil
     for evil in 'container:$(touch PWNED)' 'container:a b' 'container:`touch PWNED`' 'network:x;touch PWNED' 'container:'; do
