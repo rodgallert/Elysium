@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stub mv for tools/tests/progress-tools.sh: fails when PROGRESS_MV_FAIL is set (the rename of a write), else the real mv.
+[ -z "${PROGRESS_MV_FAIL:-}" ] || { echo "mv: simulated failure" >&2; exit 1; }
+exec "$REAL_MV" "$@"

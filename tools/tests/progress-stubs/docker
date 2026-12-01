@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Stub docker for tools/tests/progress-tools.sh: logs its arguments, lists the names in $STUB_DIR/containers or
+# $STUB_DIR/networks (one per line), and fails when PROGRESS_DOCKER_FAIL is set.
+printf '%s\n' "$*" >>"$STUB_DIR/docker.log"
+[ -z "${PROGRESS_DOCKER_FAIL:-}" ] || exit 1
+case "$1" in
+    ps) cat "$STUB_DIR/containers" 2>/dev/null ;;
+    network) cat "$STUB_DIR/networks" 2>/dev/null ;;
+    *) exit 2 ;;
+esac
+exit 0
