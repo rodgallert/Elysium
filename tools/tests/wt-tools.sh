@@ -79,7 +79,7 @@ runw() {
     shift
     (
         cd "${WCWD:-$repo}" || exit 99
-        env -i PATH="$stubs:$PATH" HOME="$work/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$work" \
+        env -i PATH="$stubs:$PATH" ${W_NO_HOME:+-u HOME} ${W_NO_HOME:-"HOME=${W_HOME:-$work/home}"} ${W_XDG:+"XDG_CACHE_HOME=$W_XDG"} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$work" \
             GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=tester@example.invalid GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=tester@example.invalid \
             STUB_DIR="$sd" REAL_GIT="$real_git" WT_GIT_FAIL="${WT_GIT_FAIL:-}" WT_RM_FAIL_UNDER="${WT_RM_FAIL_UNDER:-}" \
             ${W_GIT_DIR:+GIT_DIR="$W_GIT_DIR"} ${W_GIT_WORK_TREE:+GIT_WORK_TREE="$W_GIT_WORK_TREE"} bash "$script" "$@" >"$prefix.out" 2>"$prefix.err" </dev/null
@@ -1103,17 +1103,384 @@ test_ac4_docs() {
     check "#72-AC4 the usage shows rm <branch> [--force]" grep -qF "rm <branch> [--force]" <<<"$usage"
     check "#72-AC4 ticket-flow tells to add the worktree with tools/wt.sh add" grep -qF "tools/wt.sh add" "$ticket_flow"
     check "#72-AC4 ticket-flow tells to remove it with tools/wt.sh rm" grep -qF "tools/wt.sh rm" "$ticket_flow"
-    # left for the PO (see the PR): a review checkout inside the main copy would make the PR's .claude/skills and CLAUDE.md
-    # project configuration there, so pr-review keeps its detached scratch checkout outside the repository
-    check "#72-AC4 pr-review keeps its review checkout detached" grep -qF "worktree add --detach" "$pr_review"
-    check "#72-AC4 pr-review keeps its review checkout outside the repository (under /tmp)" grep -qF 'WT=${CLAUDE_JOB_DIR:-/tmp}/tmp/review-pr' "$pr_review"
+    # review checkouts moved to `wt.sh review` (#129): still outside the repository, never under .claude/worktrees
     check "#72-AC4 pr-review does not put a review checkout under .claude/worktrees" bash -c '! grep -qF "tools/wt.sh add" "'"$pr_review"'"'
-    check "#72-AC4 workflow.md's review rule does not send the reviewer to tools/wt.sh" bash -c '! grep -F "The review breaks a rule on purpose" "'"$wf"'" | grep -qF "tools/wt.sh"'
+    check "#72-AC4 workflow.md's review rule does not send the reviewer to tools/wt.sh add" bash -c '! grep -F "The review breaks a rule on purpose" "'"$wf"'" | grep -qF "tools/wt.sh add"'
     check "#72-AC4 workflow.md lists detached HEAD among rm's refusals" bash -c 'grep -F "tools/wt.sh rm" "'"$wf"'" | grep -qF "detached HEAD"'
     check "#72-AC4 workflow.md names tools/wt.sh add" grep -qF "tools/wt.sh add" "$wf"
     check "#72-AC4 workflow.md names tools/wt.sh rm" grep -qF "tools/wt.sh rm" "$wf"
     check "#72-AC4 workflow.md lists tools/tests/wt-tools.sh" grep -qF "tools/tests/wt-tools.sh" "$wf"
     check "#72-AC4 tools/tests/wt-tools.sh is in the set tools/tests/run-all.sh runs in the gate job" grep -qE "^parallel=\(([^)]* )?wt-tools[ )]" "$tools/tests/run-all.sh"
+}
+
+# ---- #129: review checkouts outside the repository ------------------------------------------------------------------------
+
+RW="" PRSHA=""
+# review_env: the default review root of the fixture's temporary HOME
+review_env() { RW="$work/home/.cache/elysium-reviews"; }
+# pr_head <pr> [text]: a commit that exists only on origin, as refs/pull/<pr>/head (the local clone has to fetch it); sets PRSHA
+pr_head() {
+    local tree
+    tree=$("$real_git" -C "$origin" rev-parse 'main^{tree}')
+    PRSHA=$("$real_git" -C "$origin" commit-tree -p main -m "pr $1 ${2:-}" "$tree")
+    "$real_git" -C "$origin" update-ref "refs/pull/$1/head" "$PRSHA"
+}
+# pr_trap <pr>: a PR head whose tree carries a .gitattributes filter and a .gitmodules file; the main repository's config
+# defines the filter and its hooks directory has a post-checkout hook, each of which would leave a marker file if it ran
+pr_trap() {
+    local mk="$work/mk$n-$1"
+    "$real_git" clone -q "$origin" "$mk"
+    printf '* filter=evil\n' >"$mk/.gitattributes"
+    printf '[submodule "x"]\n\tpath = x\n\turl = %s\n' "$origin" >"$mk/.gitmodules"
+    echo content >"$mk/data.txt"
+    "$real_git" -C "$mk" add -A
+    "$real_git" -C "$mk" commit -qm trap
+    PRSHA=$("$real_git" -C "$mk" rev-parse HEAD)
+    "$real_git" -C "$mk" push -q origin "HEAD:refs/pull/$1/head"
+    g config filter.evil.smudge "touch $work/filter-ran"
+    g config filter.evil.process "touch $work/filter-ran"
+    printf '#!/bin/sh\ntouch %s\n' "$work/hook-ran" >"$repo/.git/hooks/post-checkout"
+    chmod +x "$repo/.git/hooks/post-checkout"
+}
+rev_dir() { printf '%s/elysium-review-%s-%s' "$RW" "$1" "${2:0:7}"; }
+marker_of() { printf '%s/%s.marker' "$RW" "$(basename "$1")"; }
+set_marker() { # <dir> <age in days> [pid]
+    printf '%s %s\n' "$(($(date +%s) - $2 * 86400))" "${3:-999999}" >"$(marker_of "$1")"
+}
+mode_of() { find "$1" -maxdepth 0 -printf '%m' 2>/dev/null; }
+detached_at() { [ "$("$real_git" -C "$1" rev-parse HEAD)" = "$2" ] && ! "$real_git" -C "$1" symbolic-ref -q HEAD >/dev/null; }
+no_checkouts() { ! ls "$RW"/elysium-review-* >/dev/null 2>&1; }
+no_review_locks() { [ ! -e "$RW/review.lock" ] && ! ls "$repo"/.git/wt-sh.review-*.lock >/dev/null 2>&1; }
+git_lists() { g worktree list --porcelain | grep -qxF "worktree $1"; }
+
+test_129_ac1_add() {
+    new_repo
+    review_env
+    pr_head 7
+    w review add 7 "$PRSHA"
+    local d
+    d=$(rev_dir 7 "$PRSHA")
+    check "#129-AC1 add: exit 0 and the first output line is the path elysium-review-<pr>-<sha7> under the root" bash -c '[ '"$rc"' -eq 0 ] && [ "$(head -1 <<<"$1")" = "'"$d"'" ]' _ "$out"
+    check "#129-AC1 the checkout is detached at the commit" detached_at "$d" "$PRSHA"
+    check "#129-AC1 git lists it as a worktree" git_lists "$d"
+    check "#129-AC1 the root is created with mode 700" eq "$(mode_of "$RW")" 700
+    check "#129-AC1 the root is outside the repository" bash -c 'case "'"$RW"'/" in "'"$repo"'/"*) false ;; *) true ;; esac'
+    check "#129-AC1.10 the output names the path and the commit" bash -c 'grep -qF "'"$d"'" <<<"$1" && grep -qF "'"$PRSHA"'" <<<"$1"' _ "$out
+$err"
+    check "#129-AC1 nothing is made under .claude/worktrees" test ! -e "$wtd"
+    check "#129-AC1 a marker file is written for prune" test -s "$(marker_of "$d")"
+    check "#129-AC1 the main copy is unchanged" main_untouched
+    check "#129-AC1 add runs git with hooks, fsmonitor and file protocol switched off" bash -c 'grep -q "core.hooksPath=/dev/null" "'"$sd"'/git.log" && grep -q "core.fsmonitor=false" "'"$sd"'/git.log" && grep -q "protocol.file.allow=never" "'"$sd"'/git.log"'
+
+    w review add 7 "$PRSHA"
+    check "#129-AC1.2 the same PR and commit again is refused, naming the checkout" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "'"$d"'" <<<"$1"' _ "$err"
+    check "#129-AC1.2 ... and it is still the only checkout" eq "$(nwt)" 2
+}
+
+test_129_ac1_1_inputs() {
+    new_repo
+    review_env
+    pr_head 7
+    local bad
+    for bad in 0 007 12345678 x "" -1 "1 2"; do
+        w review add "$bad" "$PRSHA"
+        check "#129-AC1.1 review add '$bad' <sha>: bad PR number, exit 2, nothing created" bash -c '[ '"$rc"' -eq 2 ] && [ ! -e "'"$RW"'" ]'
+        w review rm "$bad"
+        check "#129-AC2.1 review rm '$bad': refused before anything is touched (exit 2)" bash -c '[ '"$rc"' -eq 2 ] && [ ! -e "'"$RW"'" ] && [ ! -s "'"$sd"'/git.log" ]'
+    done
+    local up="${PRSHA^^}"
+    for bad in "${PRSHA:0:7}" "$up" "${PRSHA:0:39}" "${PRSHA}0" "zzzz"; do
+        w review add 7 "$bad"
+        check "#129-AC1.1 sha '$bad' is not a full lower-case 40-character hex: exit 2, nothing created" bash -c '[ '"$rc"' -eq 2 ] && [ ! -e "'"$RW"'" ]'
+    done
+    w review add 7 0000000000000000000000000000000000000000
+    check "#129-AC1.1 a well-formed SHA that is unknown: exit 1, no checkout" bash -c '[ '"$rc"' -eq 1 ] && [ "$(nwt)" -eq 1 ]'
+    w review add 7 "$head0"
+    check "#129-AC1.1 a SHA that is not in the PR (main's own head): exit 1, no checkout" bash -c '[ '"$rc"' -eq 1 ] && [ "$(nwt)" -eq 1 ]'
+    w review add 8 "$PRSHA"
+    check "#129-AC1.1 a PR number with no refs/pull head: exit 1" rc_is 1
+    w review
+    check "#129-AC1.1 review with no mode: usage, exit 2" rc_is 2
+    w review add 7
+    check "#129-AC1.1 review add with no SHA: exit 2" rc_is 2
+    w review frob 7
+    check "#129-AC1.1 an unknown review mode: exit 2" rc_is 2
+    w review rm
+    check "#129-AC2.1 review rm with no PR: exit 2" rc_is 2
+    w review prune 7
+    check "#129-AC2.4 review prune takes no argument: exit 2" rc_is 2
+}
+
+test_129_ac1_3_state() {
+    local other
+    new_repo
+    review_env
+    pr_head 7
+    other="$work/elsewhere$n"
+    mkdir -p "$other" "$work/home/.cache"
+    ln -s "$other" "$RW"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.3 a root that is a symlink is refused, nothing written through it" bash -c '[ '"$rc"' -eq 1 ] && [ -z "$(ls -A "'"$other"'")" ]'
+    check "#129-AC1.3 ... the refusal names the root" says "$RW"
+    unlink "$RW"
+    mv "$work/home/.cache" "$work/cache-real$n"
+    ln -s "$work/cache-real$n" "$work/home/.cache"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.3 a parent of the root that is a symlink is refused, nothing created behind it" bash -c '[ '"$rc"' -eq 1 ] && [ ! -e "'"$work"'/cache-real'"$n"'/elysium-reviews" ]'
+    unlink "$work/home/.cache"
+    mv "$work/cache-real$n" "$work/home/.cache"
+
+    W_XDG="$repo/cache" w review add 7 "$PRSHA"
+    check "#129-AC1.3 a root inside the repository is refused, nothing created there" bash -c '[ '"$rc"' -eq 1 ] && [ ! -e "'"$repo"'/cache/elysium-reviews" ]'
+    mkdir -p "$RW"
+    chmod 755 "$RW"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.3 a root that is not mode 700 is refused" rc_is 1
+    check "#129-AC1.3 ... and its mode is never tightened silently" eq "$(mode_of "$RW")" 755
+    w review rm 7
+    check "#129-AC2.8 rm refuses a root that is not mode 700 as well" rc_is 1
+    chmod 700 "$RW"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.2 an existing root with mode 700 is used" rc_is 0
+}
+
+test_129_ac1_5_concurrency() {
+    local i rcs
+    for i in 1 2 3; do
+        new_repo
+        review_env
+        pr_head 7
+        (runw "$work/c1" review add 7 "$PRSHA") &
+        (runw "$work/c2" review add 7 "$PRSHA") &
+        wait
+        both_runs
+        rcs="$rc"
+        check "#129-AC1.5 [$i] two adds of one checkout: one exit 0, the other 0 or 1 ($rcs)" bash -c 'case "'"$rcs"'" in "0 0" | "0 1" | "1 0") true ;; *) false ;; esac'
+        check "#129-AC1.5 [$i] exactly one checkout is registered and complete" bash -c '[ "$(nwt)" -eq 2 ] && [ -f "'"$(rev_dir 7 "$PRSHA")"'/file.txt" ]'
+        check "#129-AC1.5 [$i] both locks are released" no_review_locks
+    done
+    new_repo
+    review_env
+    pr_head 7
+    mkdir -p "$RW"
+    chmod 700 "$RW"
+    local dead
+    true &
+    dead=$!
+    wait "$dead"
+    echo "$dead" >"$RW/review.lock"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.5 review.lock left by a run that is gone: refused, naming the lock, not taken over" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "'"$RW"'/review.lock" <<<"$1" && [ "$(cat "'"$RW"'/review.lock")" = "'"$dead"'" ]' _ "$err"
+    check "#129-AC1.5 ... review.lock is taken first: no per-name lock was created" bash -c '! ls "'"$repo"'"/.git/wt-sh.review-*.lock >/dev/null 2>&1'
+    unlink "$RW/review.lock"
+    echo "$dead" >"$repo/.git/wt-sh.review-7.lock"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.5 the per-name lock (review-<pr>) of a gone run: refused, naming it" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "wt-sh.review-7.lock" <<<"$1"' _ "$err"
+    check "#129-AC1.5 ... and review.lock is released on the refusal" test ! -e "$RW/review.lock"
+}
+
+test_129_ac1_6_partial() {
+    new_repo
+    review_env
+    pr_head 7
+    WT_GIT_FAIL=network w review add 7 "$PRSHA"
+    check "#129-AC1.6 a failing fetch: exit 1, no checkout directory, no registration" bash -c '[ '"$rc"' -eq 1 ] && [ "$(nwt)" -eq 1 ]'
+    check "#129-AC1.6 ... no checkout directory" no_checkouts
+    WT_GIT_FAIL=add-partial w review add 7 "$PRSHA"
+    check "#129-AC1.6 a checkout that fails half way leaves no directory and no registration" bash -c '[ '"$rc"' -eq 1 ] && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ "$(nwt)" -eq 1 ]'
+    check "#129-AC1.6 ... and no marker" bash -c '! ls "'"$RW"'"/*.marker >/dev/null 2>&1'
+    check "#129-AC1.6 ... and no lock" no_review_locks
+    WT_GIT_FAIL=pr-head-moved w review add 7 "$PRSHA"
+    check "#129-AC1.6 a PR head that moved after the fetch is refused, naming the new head, nothing left" bash -c '[ '"$rc"' -eq 1 ] && grep -qF 0123456789abcdef0123456789abcdef01234567 <<<"$1" && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ "$(nwt)" -eq 1 ]' _ "$err"
+    w review add 7 "$PRSHA"
+    check "#129-AC1.7 after the failures a plain run works" rc_is 0
+}
+
+test_129_ac1_8_permissions() {
+    new_repo
+    review_env
+    pr_trap 7
+    w review add 7 "$PRSHA"
+    check "#129-AC1.8 add succeeds on a PR whose tree has a .gitattributes filter and a .gitmodules file" bash -c '[ '"$rc"' -eq 0 ] && [ -f "'"$(rev_dir 7 "$PRSHA")"'/data.txt" ]'
+    check "#129-AC1.8 no repository hook ran during add" test ! -e "$work/hook-ran"
+    check "#129-AC1.8 no smudge or process filter ran during add" test ! -e "$work/filter-ran"
+    check "#129-AC1.8 no submodule was initialised or cloned" bash -c '[ ! -e "'"$repo"'/.git/modules" ] && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'/x/.git" ]'
+}
+
+test_129_ac1_9_environment() {
+    new_repo
+    review_env
+    pr_head 7
+    local x="$work/xdg $n"
+    mkdir -p "$x"
+    W_XDG="$x" w review add 7 "$PRSHA"
+    check "#129-AC1.9 XDG_CACHE_HOME set: the root is <XDG_CACHE_HOME>/elysium-reviews" bash -c '[ '"$rc"' -eq 0 ] && [ "$(head -1 <<<"$1")" = "'"$x"'/elysium-reviews/elysium-review-7-'"${PRSHA:0:7}"'" ]' _ "$out"
+    check "#129-AC1.9 ... and the default root was not touched" test ! -e "$work/home/.cache"
+    W_XDG="$x" w review rm 7
+    check "#129-AC2.9 rm uses the same root" bash -c '[ '"$rc"' -eq 0 ] && grep -q "^removed: " <<<"$1"' _ "$out"
+    mkdir -p "$work/home with spaces"
+    W_HOME="$work/home with spaces" w review add 7 "$PRSHA"
+    check "#129-AC1.9 a HOME with spaces works" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$work"'/home with spaces/.cache/elysium-reviews/elysium-review-7-'"${PRSHA:0:7}"'" ]'
+    W_XDG="relative/cache" w review add 7 "$PRSHA"
+    check "#129-AC1.9 a relative XDG_CACHE_HOME is refused (exit 1), nothing created" bash -c '[ '"$rc"' -eq 1 ] && grep -q "XDG_CACHE_HOME" <<<"$1" && [ ! -e "'"$repo"'/relative" ]' _ "$err"
+    W_XDG="relative/cache" w review rm 7
+    check "#129-AC2.9 rm refuses a relative XDG_CACHE_HOME too" rc_is 1
+    W_NO_HOME=1 w review add 7 "$PRSHA"
+    check "#129-AC1.9 HOME unset: refused, naming XDG_CACHE_HOME" bash -c '[ '"$rc"' -eq 1 ] && grep -q "XDG_CACHE_HOME" <<<"$1"' _ "$err"
+    W_NO_HOME=1 w review prune
+    check "#129-AC2.9 prune with HOME unset is refused too" rc_is 1
+}
+
+test_129_ac2_rm() {
+    new_repo
+    review_env
+    pr_head 7
+    local sha1="$PRSHA" d1 d2 sha2 sha70
+    pr_head 7 again
+    sha2="$PRSHA"
+    # two checkouts for PR 7 (the head moved once) and one for PR 70, whose name starts like PR 7's
+    "$real_git" -C "$origin" update-ref refs/pull/7/head "$sha1"
+    w review add 7 "$sha1"
+    "$real_git" -C "$origin" update-ref refs/pull/7/head "$sha2"
+    w review add 7 "$sha2"
+    pr_head 70
+    sha70="$PRSHA"
+    w review add 70 "$sha70"
+    d1=$(rev_dir 7 "$sha1")
+    d2=$(rev_dir 7 "$sha2")
+    echo dirty >"$d1/uncommitted.txt"
+    echo keep >"$work/outside-file"
+    ln -s "$work" "$d1/link-out"
+    ln -s "$work/outside-file" "$d2/link-file"
+    w review rm 7
+    check "#129-AC2 rm removes every checkout of the PR (two SHAs), uncommitted files and links inside included: exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d1"'" ] && [ ! -e "'"$d2"'" ]'
+    check "#129-AC2 ... and their registrations (main copy and PR 70 remain)" eq "$(nwt)" 2
+    check "#129-AC2.10 the output lists each path removed" bash -c 'grep -qF "removed: '"$d1"'" <<<"$1" && grep -qF "removed: '"$d2"'" <<<"$1"' _ "$out"
+    check "#129-AC2.8 a link inside a checkout is never followed: the outside targets are unchanged" bash -c '[ "$(cat "'"$work"'/outside-file")" = keep ] && [ -d "'"$work"'/home" ]'
+    check "#129-AC2 another PR's checkout (PR 70) is untouched" detached_at "$(rev_dir 70 "$sha70")" "$sha70"
+    check "#129-AC2 the markers of the removed checkouts are gone, PR 70's stays" bash -c '! ls "'"$RW"'"/elysium-review-7-*.marker >/dev/null 2>&1 && [ -f "'"$(marker_of "$(rev_dir 70 "$sha70")")"'" ]'
+    w review rm 7
+    check "#129-AC2.2 a PR with no checkout: exit 0, nothing to remove" bash -c '[ '"$rc"' -eq 0 ] && grep -qF "nothing to remove" <<<"$1"' _ "$out"
+    check "#129-AC2.7 a second rm changes nothing else" test -d "$(rev_dir 70 "$sha70")"
+
+    new_repo
+    review_env
+    w review rm 7
+    check "#129-AC2.2 no root at all: exit 0, nothing to remove, the root is not created" bash -c '[ '"$rc"' -eq 0 ] && grep -qF "nothing to remove" <<<"$1" && [ ! -e "'"$RW"'" ]' _ "$out"
+}
+
+test_129_ac2_3_state() {
+    new_repo
+    review_env
+    pr_head 7
+    w review add 7 "$PRSHA"
+    local d
+    d=$(rev_dir 7 "$PRSHA")
+    plain_wt feat/neighbour
+    rm -rf "$d"
+    w review rm 7
+    check "#129-AC2.3 a registration whose directory is already gone is cleared (exit 0)" bash -c '[ '"$rc"' -eq 0 ] && ! git_lists "'"$d"'"'
+    check "#129-AC2.3 ... only that worktree's admin entry: the neighbour's registration stays" git_lists "$wt"
+    check "#129-AC2.3 ... and the marker is gone" test ! -e "$(marker_of "$d")"
+}
+
+test_129_ac2_6_partial() {
+    new_repo
+    review_env
+    pr_head 7
+    w review add 7 "$PRSHA"
+    local d
+    d=$(rev_dir 7 "$PRSHA")
+    WT_GIT_FAIL=remove-keep-dir w review rm 7
+    check "#129-AC2.6 git drops the registration but not the directory: the rest is deleted here, exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d"'" ] && [ "$(nwt)" -eq 1 ]'
+    new_repo
+    review_env
+    pr_head 7
+    w review add 7 "$PRSHA"
+    d=$(rev_dir 7 "$PRSHA")
+    WT_GIT_FAIL=remove-after-delete w review rm 7
+    check "#129-AC2.6 git deletes the directory but fails: only that registration is cleared, exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d"'" ] && [ "$(nwt)" -eq 1 ]'
+}
+
+test_129_ac2_8_permissions() {
+    new_repo
+    review_env
+    pr_head 7
+    w review add 7 "$PRSHA"
+    local d victim="$work/victim$n"
+    d=$(rev_dir 7 "$PRSHA")
+    mkdir -p "$victim"
+    echo precious >"$victim/data"
+    rm -rf "$d"
+    ln -s "$victim" "$d"
+    w review rm 7
+    check "#129-AC2.8 a symlink swapped into the root after add is refused (exit 1), the target untouched" bash -c '[ '"$rc"' -eq 1 ] && [ "$(cat "'"$victim"'/data")" = precious ] && [ -L "'"$d"'" ]'
+    check "#129-AC2.8 ... the refusal names the path" says "$d"
+    unlink "$d"
+    rm -rf "$RW"
+    ln -s "$victim" "$RW"
+    w review rm 7
+    check "#129-AC2.8 a root swapped for a symlink is refused, the target untouched" bash -c '[ '"$rc"' -eq 1 ] && [ "$(cat "'"$victim"'/data")" = precious ]'
+}
+
+test_129_ac2_4_prune() {
+    new_repo
+    review_env
+    local d6 d8 dl dp dn alive
+    pr_head 6
+    w review add 6 "$PRSHA"
+    d6=$(rev_dir 6 "$PRSHA")
+    pr_head 8
+    w review add 8 "$PRSHA"
+    d8=$(rev_dir 8 "$PRSHA")
+    pr_head 9
+    w review add 9 "$PRSHA"
+    dl=$(rev_dir 9 "$PRSHA")
+    pr_head 10
+    w review add 10 "$PRSHA"
+    dp=$(rev_dir 10 "$PRSHA")
+    pr_head 11
+    w review add 11 "$PRSHA"
+    dn=$(rev_dir 11 "$PRSHA")
+    sleep 60 &
+    alive=$!
+    set_marker "$d6" 6
+    set_marker "$d8" 8
+    set_marker "$dl" 9
+    set_marker "$dp" 9 "$alive"
+    unlink "$(marker_of "$dn")"
+    # the directory's own time is old or recent: only the marker counts
+    touch -d '30 days ago' "$d6"
+    touch "$d8"
+    echo "$$" >"$repo/.git/wt-sh.review-9.lock"
+    w review prune
+    check "#129-AC2.4 prune: exit 0" rc_is 0
+    check "#129-AC2.4 a checkout whose marker is 8 days old is removed (the directory's own mtime is recent)" test ! -e "$d8"
+    check "#129-AC2.4 ... with its registration and marker" bash -c '! git_lists "'"$d8"'" && [ ! -e "'"$(marker_of "$d8")"'" ]'
+    check "#129-AC2.4 a checkout whose marker is 6 days old is kept (the directory's own mtime is 30 days old)" test -d "$d6"
+    check "#129-AC2.4 a checkout whose lock is held is never pruned" test -d "$dl"
+    check "#129-AC2.4 a checkout whose marker pid is alive is never pruned" test -d "$dp"
+    check "#129-AC2.4 a checkout with no marker is kept (its age is unknown)" test -d "$dn"
+    check "#129-AC2.10 prune lists each path removed" bash -c 'grep -qF "removed: '"$d8"'" <<<"$1" && ! grep -qF "'"$d6"'" <<<"$1"' _ "$out"
+    kill "$alive" 2>/dev/null
+    unlink "$repo/.git/wt-sh.review-9.lock"
+    w review prune
+    check "#129-AC2.7 a second prune with nothing older exits 0 and keeps the rest" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$d6"'" ]'
+    check "#129-AC2.4 prune's own lock is released" test ! -e "$RW/review.lock"
+}
+
+# ---- #129-AC3: the docs ----------------------------------------------------------------------------------------------------
+
+test_129_ac3_docs() {
+    local pr_review="$tools/../.claude/skills/pr-review/SKILL.md" wf="$tools/../Docs/workflow.md" usage
+    usage=$(bash "$script" 2>&1)
+    check "#129-AC1 the usage shows review add <pr> <sha>" grep -qF "review add <pr> <sha>" <<<"$usage"
+    check "#129-AC2 the usage shows review rm <pr> and review prune" bash -c 'grep -qF "review rm <pr>" <<<"$1" && grep -qF "review prune" <<<"$1"' _ "$usage"
+    check "#129-AC3 pr-review uses tools/wt.sh review add" grep -qF "tools/wt.sh review add" "$pr_review"
+    check "#129-AC3 pr-review uses tools/wt.sh review rm" grep -qF "tools/wt.sh review rm" "$pr_review"
+    check "#129-AC3 pr-review has no hand-made checkout under /tmp" bash -c '! grep -qF "worktree add --detach" "$1" && ! grep -qF "/tmp}/tmp/review-pr" "$1"' _ "$pr_review"
+    check "#129-AC3 pr-review says review commands run against that path while the session stays in the main copy" grep -qi "session stays in the main" "$pr_review"
+    check "#129-AC3 workflow.md names tools/wt.sh review add and review rm" bash -c 'grep -qF "tools/wt.sh review add" "$1" && grep -qF "tools/wt.sh review rm" "$1"' _ "$wf"
 }
 
 test_lint() {
@@ -1127,7 +1494,9 @@ test_lint() {
 all_tests=(test_ac1_add test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state test_ac1_5_concurrency test_ac1_6_partial test_ac1_9_environment test_ac1_decoy_tags test_ac1_9_git_environment \
     test_ac1_10_observability test_ac1_8_permissions test_ac2_clean test_ac2_2_boundaries test_ac2_3_state test_ac2_1_inputs test_ac2_5_concurrency \
     test_ac2_6_partial test_ac2_7_idempotence test_ac2_9_environment test_ac2_10_observability test_ac3_symlinks test_ac3_rm_symlinked_parents test_ac3_links_inside test_ac3_outside_and_unregistered \
-    test_ac4_docs test_lint)
+    test_ac4_docs test_129_ac1_add test_129_ac1_1_inputs test_129_ac1_3_state test_129_ac1_5_concurrency test_129_ac1_6_partial \
+    test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
+    test_129_ac2_4_prune test_129_ac3_docs test_lint)
 # with arguments, only those test functions run (while iterating on one fix)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
