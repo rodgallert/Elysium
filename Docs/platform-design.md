@@ -583,9 +583,13 @@ credentials for databases, Redis and the broker; encrypted personal data; append
     after the purchase has gone through. Each entry is an exact method and path, with no prefixes or
     wildcards, and its own rate limit; adding one is a written change to this section with its own
     decision. The design names these routes (it gives no method and path yet, so they are listed by
-    its names, and the exact entries are fixed when Keeper's routes are built): the checkout's stub
-    page and public reads, the checkout submit, the Pix order-status subscription and its status
-    fetch. Each must have its own credential, as below.
+    its names): the checkout's stub page and its public reads (the offer data and image the stub
+    names, and nothing else), the checkout submit, the Pix order-status subscription and its status
+    fetch. The ticket that builds Keeper's routes writes the exact method and path entries into this
+    section, so the list never lives only in Keeper's configuration. The stub page, its public reads
+    and the checkout submit are anonymous by design and are protected by their rate limits, input
+    validation and a neutral not-found answer; the status subscription and the status fetch carry
+    the channel token, as below.
   - The status subscription and the status fetch are "authorised by a short-lived channel token
     issued at submit, not the order reference", "return status only", and carry "a rate limit and a
     cap on open connections per token". The channel and its token live at most as long as the Pix QR
