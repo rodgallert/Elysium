@@ -28,8 +28,8 @@ Prince's split into parts isn't decided yet, so "Prince v0.1" stands for the who
 | Masquerade v0.1 | Phase 2 (provisional) | Sign up and sign in once (password, Google or passkey), product activation, sign out everywhere on demand |
 | Keeper v0.1 | Phase 3 (provisional) | One entry point for every API, with token and revocation checks |
 | Harpy v0.1 | Phase 4 (provisional) | Producer balances on a double-entry ledger (withdrawals are v0.2) |
-| Vitae v0.1 | Phase 5 (provisional) | Payments over several gateways: Pix and card charges, refunds, payee registration |
-| Haven v0.1 | Phase 6 (provisional) | Files: public images, private files with signed, expiring links |
+| Haven v0.1 | Phase 5 (provisional) | Files: public images, private files with signed, expiring links |
+| Vitae v0.1 | Phase 6 (provisional) | Payments over several gateways: Pix and card charges, refunds, payee registration |
 | Prince v0.1 | Phases 0 and 7 (provisional) | Prince's existing APIs and frontends, signing in through Masquerade, on the services above |
 | later | unnumbered | Tithe (billing), a second product, and the other items under "After the Prince build" |
 
@@ -126,7 +126,13 @@ Double-entry ledger with holds and idempotent writes; RabbitMQ and Wolverine int
 first events. Each service Prince's design lists gets a phase of its own in the same way (its
 design first, checked against Prince's expectations).
 
-## Phase 5: Vitae (payments) (outline, provisional)
+## Phase 5: Haven (files) (outline, provisional)
+
+Store a file under an opaque reference; upload with a short-lived permission; public files served by
+reference; private files with a signed, expiring download link; type and size limits
+(`Prince/Docs/design.md`, service list).
+
+## Phase 6: Vitae (payments) (outline, provisional)
 
 Herald's remaining emails (purchase confirmation, refund notice; the basics come with Phase 2) are
 planned in this phase, ahead of the Prince build.
@@ -135,12 +141,6 @@ Nothing but executing payments: attempts, settlements, payee records and raw gat
 ordered list of gateways per request, capability flags per adapter, Pix and card charges, a card
 session, full refunds, payee registration, a circuit breaker per adapter, and the only daily
 reconciliation per gateway (`Prince/Docs/design.md`, service list).
-
-## Phase 6: Haven (files) (outline, provisional)
-
-Store a file under an opaque reference; upload with a short-lived permission; public files served by
-reference; private files with a signed, expiring download link; type and size limits
-(`Prince/Docs/design.md`, service list).
 
 ## Phase 7: Prince build (outline, provisional)
 
