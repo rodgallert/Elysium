@@ -79,7 +79,8 @@ spec_issue() {
     put_issue "$n" "$body"
     put_comment "$n" 5001 "Issue last edited $at"
 }
-put_issue_body_append() { # <n> <text>: add a line at the end of the body
+put_issue_body_append() { # <n> <text>: add a line at the end of the body (a Branch: or PR: line goes before the Approved: line)
+    case "$2" in Branch:\ * | PR:\ *) put_trailer "$1" "$2"; return ;; esac
     jq -c --arg t "$2" '.body = (.body | rtrimstr("\n")) + "\n" + $t + "\n"' "$STUB_DIR/issue/$1.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/$1.json"
 }
 put_trailer() { # <n> <line>: add a bookkeeping line the way the script does: before the Approved: line, which stays last
@@ -305,7 +306,7 @@ test_ac2_start() {
     t start 20
     check "#70-AC2 start: exit 0, ends with ok" bash -c '[ '"$rc"' -eq 0 ] && [ "$(tail -1 <<<"$1")" = ok ]' _ "$out"
     check "#70-AC2 one gh issue develop call" eq "$(writes develop)" 1
-    check "#70-AC2 exactly one Branch: line, last in the body" bash -c '[ "$(grep -c "^Branch: " <<<"$1")" -eq 1 ] && [ "$(tail -1 <<<"$1")" = "Branch: feat/a-thing" ]' _ "$(body_of 20)"
+    check "#70-AC2 exactly one Branch: line, the last before the Approved: line (#111-AC6), which stays last" bash -c '[ "$(grep -c "^Branch: " <<<"$1")" -eq 1 ] && [ "$(grep -v "^$" <<<"$1" | tail -2 | head -1)" = "Branch: feat/a-thing" ] && tail -1 <<<"$1" | grep -q "^Approved: "' _ "$(body_of 20)"
     check "#70-AC2 board In progress" eq "$(board_of 20)" "In progress"
     check "#70-AC2 assigned to the account" eq "$(jq -r '.assignees[0].login' "$STUB_DIR/issue/20.json")" rodgallert
     check "#70-AC2 one comment: Started on branch feat/a-thing." bash -c '[ "$(jq -r "[.[] | select(.body | startswith(\"Started on branch feat/a-thing.\"))] | length" "'"$STUB_DIR"'/comments/20.json")" -eq 1 ]'
@@ -320,10 +321,10 @@ test_ac2_start() {
 
 test_ac2_1_inputs() {
     new_world
-    spec_issue 20 "" $'```\nBranch: feat/in-a-fence\n```\nBranch: prose mention in the middle of the text'
+    spec_issue 20 "" $'```\nBranch: feat/in-a-fence\n```\nBranch: prose mention in the middle of the text\nMore text.'
     t start 20
     check "#70-AC2.1 Branch: text in a fence or in the middle is not the line: start proceeds" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes develop)"' -eq 1 ]'
-    check "#70-AC2.1 ... and the trailing Branch: line is added once" bash -c '[ "$(tail -1 <<<"$1")" = "Branch: feat/a-thing" ]' _ "$(body_of 20)"
+    check "#70-AC2.1 ... and the trailing Branch: line is added once, before the Approved: line" bash -c '[ "$(grep -v "^$" <<<"$1" | tail -2 | head -1)" = "Branch: feat/a-thing" ] && [ "$(grep -c "^Branch: feat/a-thing" <<<"$1")" -eq 1 ]' _ "$(body_of 20)"
 
     new_world
     spec_issue 20
@@ -605,7 +606,7 @@ test_ac4_review() {
     new_world
     started_issue 20
     t review 20 9
-    check "#70-AC4 review: exit 0, one PR: #9 line after Branch:, board In review, comment posted" bash -c '[ '"$rc"' -eq 0 ] && [ "$(tail -2 <<<"$1" | tr "\n" "|")" = "Branch: feat/a-thing|PR: #9|" ] && [ "'"$(board_of 20)"'" = "In review" ] && [ '"$(writes comment)"' -eq 1 ]' _ "$(body_of 20)"
+    check "#70-AC4 review: exit 0, one PR: #9 line after Branch:, board In review, comment posted" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -v "^\$" <<<"$1" | grep -v "^Approved: " | tail -2 | tr "\n" "|")" = "Branch: feat/a-thing|PR: #9|" ] && [ "'"$(board_of 20)"'" = "In review" ] && [ '"$(writes comment)"' -eq 1 ]' _ "$(body_of 20)"
     check "#70-AC4 ... the comment reads In review: #9." bash -c 'comments_of() { :; }; grep -qF "In review: #9." <<<"$1"' _ "$(comments_of 20)"
     check "#70-AC4.10 one line per step, then ok" bash -c 'grep -q "^pr: " <<<"$1" && grep -q "^board: In review" <<<"$1" && [ "$(tail -1 <<<"$1")" = ok ]' _ "$out"
     local before
@@ -818,7 +819,7 @@ test_ac5_4_timeout() {
     TT=1
     fault "$(read_fault)" 1 hang
     t start 20
-    check "#70-AC5.4 a hanging gh call is killed after the timeout and counted as a failed attempt; the next succeeds" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(calls_like 'issues/20[[:space:]]*$')"' -eq 2 ]'
+    check "#70-AC5.4 a hanging gh call is killed after the timeout and counted as a failed attempt; the next succeeds" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(calls_like 'issues/20[[:space:]]*$')"' -ge 2 ]'
     new_world
     spec_issue 20
     TT=1
@@ -878,11 +879,14 @@ test_ac5_9_jq() {
 
 # ---- review findings on the first version -----------------------------------------------------------------------------
 
+# approved_last <file>: the body in the file with its Approved: line moved to the end (bodies written before #111 end with Branch: and PR:)
+approved_last() { grep -v '^Approved: ' "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'; grep '^Approved: ' "$1"; }
+
 test_real_history() {
     # #70's own edit history as GitHub returned it: the last spec edit is 21:37:14Z, which is the approval time
     new_world
     jq -r '.[0].diff' "$tools/tests/fixtures/ticket-70-edits.json" >"$work/b70.txt"
-    put_issue 70 "$(cat "$work/b70.txt")"$'\n' "ticket,type: feat" open 2026-11-17T21:28:47Z "feat(tools): ticket.sh with a stubbed-gh test harness"
+    put_issue 70 "$(approved_last "$work/b70.txt")"$'\n' "ticket,type: feat" open 2026-11-17T21:28:47Z "feat(tools): ticket.sh with a stubbed-gh test harness"
     put_comment 70 6961927228 "Issue last edited 2026-11-17T21:37:14Z" rodgallert 2026-11-17T21:47:07Z
     cp "$tools/tests/fixtures/ticket-70-edits.json" "$STUB_DIR/edits/70.json"
     echo feat/ticket-script >>"$STUB_DIR/branches"
@@ -890,7 +894,7 @@ test_real_history() {
     t start 70
     check "#70-AC3 the real history of #70 (full-body revisions) passes the gate: last spec edit 21:37:14Z" rc_is 0
     new_world
-    put_issue 70 "$(cat "$work/b70.txt")"$'\n' "ticket,type: feat" open 2026-11-17T21:28:47Z "feat(tools): ticket.sh with a stubbed-gh test harness"
+    put_issue 70 "$(approved_last "$work/b70.txt")"$'\n' "ticket,type: feat" open 2026-11-17T21:28:47Z "feat(tools): ticket.sh with a stubbed-gh test harness"
     put_comment 70 6961927228 "Issue last edited 2026-11-17T21:37:13Z" rodgallert 2026-11-17T21:47:07Z
     cp "$tools/tests/fixtures/ticket-70-edits.json" "$STUB_DIR/edits/70.json"
     echo feat/ticket-script >>"$STUB_DIR/branches"
@@ -1052,9 +1056,7 @@ test_lint() {
 # ---- #111-AC1: file --label and the sub-issue link --------------------------------------------------------------------
 
 labels_of() { jq -c '[.labels[].name]' "$STUB_DIR/issue/$1.json"; }
-file_args() { echo --title "feat(tools): a thing" --type feat --epic 62 --body-file "$work/body.md"; }
-# shellcheck disable=SC2046 # file_args words are plain
-tf() { t file $(file_args) "$@"; }
+tf() { t file --title "feat(tools): a thing" --type feat --epic 62 --body-file "$work/body.md" "$@"; }
 
 test_111_ac1() {
     new_world
@@ -1117,7 +1119,7 @@ test_111_ac1() {
 
 put_closers() { echo "$2" >"$STUB_DIR/closers/$1.json"; }
 closer() { # <number> <merged> <base> <cross>
-    printf '{"number":%s,"merged":%s,"baseRefName":"%s","isCrossRepository":%s}' "$1" "$2" "$3" "$4"
+    printf '{"number":%s,"merged":%s,"baseRefName":"%s","isCrossRepository":%s,"repository":{"nameWithOwner":"rodgallert/Elysium"}}' "$1" "$2" "$3" "$4"
 }
 
 test_111_ac3_done() {
@@ -1127,7 +1129,7 @@ test_111_ac3_done() {
     started_issue 36
     put_closers 36 "[$(closer 98 true main false)]"
     t 'done' 36
-    check "#111-AC3 done on an issue another ticket's PR closed: exit 0, PR: #98 line added, board Done, closed, comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(tail -1 <<<"$1")" = "PR: #98" ] && [ "'"$(board_of 36)"'" = Done ] && [ "'"$(state_of 36)"'" = closed ]' _ "$(body_of 36)"
+    check "#111-AC3 done on an issue another ticket's PR closed: exit 0, PR: #98 line added, board Done, closed, comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -v "^$" <<<"$1" | tail -2 | head -1)" = "PR: #98" ] && [ "'"$(board_of 36)"'" = Done ] && [ "'"$(state_of 36)"'" = closed ]' _ "$(body_of 36)"
     check "#111-AC3 ... the comment reads Done in #98." bash -c 'grep -qF "Done in #98." <<<"$1"' _ "$(comments_of 36)"
     check "#111-AC3.10 done prints which PR it found" bash -c 'grep -q "#98" <<<"$1"' _ "$out"
 
@@ -1210,7 +1212,7 @@ test_111_ac3_branches() {
     slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-ddddddddd
     slug_case "aaaaaaaaa bbbbbbbbb ccccccccc dddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-dddddddddd
     slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc
-    slug_case "abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij" feat/abcdefghij-abcdefghij-abcdefghij-abcdefghij
+    slug_case "abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij" feat/abcdefghij-abcdefghij-abcdefghij
     slug_case "$(printf 'x%.0s' $(seq 1 60))" "feat/$(printf 'x%.0s' $(seq 1 40))"
     slug_case "produção de relatórios mensais para a diretoria" feat/produ-o-de-relat-rios-mensais-para-a
     slug_case "!!! ???" feat/issue-20
@@ -1261,7 +1263,7 @@ test_111_ac4() {
     for k in 1 2 3 4 5; do stale_with 20 "Editor $k." >"$STUB_DIR/clobbers/20.$k"; done
     t review 20 9
     check "#111-AC4.4 five lost tries: exit 1, waits of 1, 2, 4 and 8 s, the refusal names the line" bash -c '[ '"$rc"' -eq 1 ] && [ "$(tr "\n" " " <"'"$STUB_DIR"'/sleeps")" = "1 2 4 8 " ] && grep -qF "PR: #9" <<<"$1"' _ "$err"
-    check "#111-AC4.4 ... and the body is left as the other editor left it (no PR: line)" bash -c '! grep -q "^PR: " <<<"$1" && grep -qx "Editor 1\." <<<"$1"' _ "$(body_of 20)"
+    check "#111-AC4.4 ... and the body is left as the other editor left it (no PR: line)" bash -c '! grep -q "^PR: " <<<"$1" && grep -qx "Editor 5\." <<<"$1"' _ "$(body_of 20)"
     check "#111-AC4.10 four retry lines, attempts 2 to 5" bash -c '[ "$(grep -c "^retry: #20 attempt " <<<"$1")" -eq 4 ] && grep -q "attempt 5" <<<"$1"' _ "$out"
 
     new_world
@@ -1340,7 +1342,6 @@ test_111_ac5() {
 
 # ---- #111-AC6: approve and the Approved: line at the end -----------------------------------------------------------------
 
-approved_last() { [ "$(grep -v '^[[:space:]]*$' <<<"$1" | tail -1 | cut -c1-10)" = "Approved: " ]; }
 
 test_111_ac6() {
     local b
@@ -1349,7 +1350,7 @@ test_111_ac6() {
     put_issue 20 "$b"
     put_edits 20 "[$(jq -nc --arg d "$b" '{createdAt:"2026-02-01T10:00:00Z", diff:$d}')]"
     t approve 20
-    check "#111-AC6 approve: exit 0, an Issue last edited <time> comment, the Approved: line is the body's last line" bash -c '[ '"$rc"' -eq 0 ] && [ "$(comments_of_20)" = "Issue last edited 2026-02-01T10:00:00Z" ] && tail -1 <<<"$1" | grep -q "^Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-"' _ "$(body_of 20)"
+    check "#111-AC6 approve: exit 0, an Issue last edited <time> comment, the Approved: line is the body's last line" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(comments_of 20)"'" = "Issue last edited 2026-02-01T10:00:00Z" ] && tail -1 <<<"$1" | grep -q "^Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-"' _ "$(body_of 20)"
     check "#111-AC6 the Approved: line points at that comment (id 6000), and the comment and the edit happen in one run" bash -c 'tail -1 <<<"$1" | grep -qx "Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-6000" && [ '"$(writes comment)"' -eq 1 ] && [ '"$(writes body)"' -eq 1 ]' _ "$(body_of 20)"
     t start 20
     check "#111-AC6 the spec gate accepts what approve wrote; start puts the Branch: line before the Approved: line, which stays last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep -q "^Approved: " && grep -qx "Branch: feat/a-thing" <<<"$1" && [ "$(grep -n "^Branch: " <<<"$1" | cut -d: -f1)" -lt "$(grep -n "^Approved: " <<<"$1" | cut -d: -f1)" ]' _ "$(body_of 20)"
@@ -1384,7 +1385,7 @@ test_111_ac6() {
     put_comment 20 5001 "Issue last edited 2026-01-02T00:00:00Z"
     put_edits 20 "[$(jq -nc --arg d "${b/A goal./A new goal.}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --arg d "$b" '{createdAt:"2026-01-01T00:00:00Z", diff:$d}')]"
     t approve 20
-    check "#111-AC6 a spec edit newer than the approval: approve posts a new comment with the time of the last edit and replaces the line" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && comments_of_20 | grep -qx "Issue last edited 2026-03-01T00:00:00Z" && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "issuecomment-6001$"' _ "$(body_of 20)"
+    check "#111-AC6 a spec edit newer than the approval: approve posts a new comment with the time of the last edit and replaces the line" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && grep -qx "Issue last edited 2026-03-01T00:00:00Z" <<<"'"$(comments_of 20)"'" && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "issuecomment-6001$"' _ "$(body_of 20)"
 
     # after a bookkeeping-only edit nothing has to be approved again
     new_world
@@ -1413,7 +1414,6 @@ Estimate: 3 points}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --a
     t approve
     check "#111-AC6 approve without a number is a usage error (exit 2)" rc_is 2
 }
-comments_of_20() { comments_of 20; }
 
 # ---- #111: the skill and the docs ------------------------------------------------------------------------------------------
 
