@@ -291,12 +291,12 @@ every product. The revocation store gives the same guarantee with a single fast 
 1. **Serves many products at once.** Each record belongs to one product, determined from the
    caller's token, never from the request body.
 2. **Opaque references.** Shared services store ids they don't interpret.
-3. **Owns its data.** One database per service. No service reads another's tables. The engine is
-   chosen per service (item 6).
+3. **Owns its data.** One database per service. No service reads another service's data. The engine
+   is chosen per service (item 6).
 4. **APIs and events.** HTTP for immediate answers; messages through the broker otherwise
    (section 10).
 5. **Versioned API** (`/v1/...`).
-6. **Database engine per service.** The default is Postgres, and the services on it share one
+6. **Database engine per service. Decided (2026-11-30, PO decision on #157).** The default is Postgres, and the services on it share one
    Postgres server in Compose to keep `docker compose up` light. A service may choose another
    engine only when its design records the measured or expected need that justifies it. Its design
    and its decision log record:
