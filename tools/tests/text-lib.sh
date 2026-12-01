@@ -3,7 +3,7 @@
 # comments, notes) is made safe for a line of output. #150, #151, #152 and #153 source the library; they do not copy it.
 # Run from anywhere: tools/tests/text-lib.sh (VERBOSE=1 also shows passing cases). No file is written outside a fresh
 # temporary directory.
-# shellcheck disable=SC2016 # some checks pass strings with literal $( ) and backticks on purpose
+# shellcheck disable=SC2016,SC1090 # the library is sourced by variable on purpose; some checks pass strings with literal $( ) and backticks on purpose
 set -uo pipefail
 
 tools="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,7 +39,7 @@ test_clean() {
     check "#149-AC2.1 text_clean keeps UTF-8 text" eq "$(clean 'ação – 日本')" 'ação – 日本'
     check "#149-AC2.1 text_clean strips CR" eq "$(clean $'a\rb\r')" 'ab'
     check "#149-AC2.1 text_clean strips C0 controls (BEL, BS, VT, FF, TAB, US) and DEL" eq "$(clean $'a\x07\x08\x0b\x0c\x09\x1f\x7fb')" 'ab'
-    check "#149-AC2.1 text_clean strips an ESC on its own" eq "$(clean $'a\x1bb')" 'ab'
+    check "#149-AC2.1 text_clean strips a two-byte escape (ESC c) and a lone trailing ESC" eq "$(clean $'a\x1bcb\x1b')" 'ab'
     check "#149-AC2.1 text_clean strips a CSI colour sequence" eq "$(clean $'\x1b[31mred\x1b[0m')" 'red'
     check "#149-AC2.1 text_clean strips a CSI cursor sequence with parameters" eq "$(clean $'a\x1b[2;3Hb\x1b[2Jc')" 'abc'
     check "#149-AC2.1 text_clean strips an OSC title ended by BEL" eq "$(clean $'a\x1b]0;evil title\x07b')" 'ab'

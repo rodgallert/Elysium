@@ -3,7 +3,7 @@
 # repository with a worktree under .claude/worktrees/, all inside one temporary directory; nothing touches the real
 # repository, no case reaches GitHub, and docker is a stub. Each check cites the criterion it covers (#149-AC<n>[.<m>]).
 # Run from anywhere: tools/tests/progress-tools.sh (VERBOSE=1 also shows the output of passing cases)
-# shellcheck disable=SC2016 # some checks pass strings with literal $( ) and backticks on purpose
+# shellcheck disable=SC2016,SC1010 # some checks pass strings with literal $( ) and backticks on purpose; `done` is a subcommand here, quoted or not
 set -uo pipefail
 
 tools="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -238,7 +238,7 @@ test_ac1_files() {
     check "#149-AC1 a tracked .progress.md draws a warning" says "tracked"
     check "#149-AC1 and the warning says to untrack it" says "git rm --cached"
     check "#149-AC1 init still writes the note (exit 0)" rc_is 0
-    new_wt feat/149-notracked
+    new_wt feat/149-fresh
     p init
     check "#149-AC1 no warning when the file is not tracked" silent_on "tracked"
 }
@@ -385,6 +385,8 @@ test_ac2_5_concurrency() {
         PROGRESS_LOCK_TRIES=200 runp "$work/c$i" done "parallel $i" &
     done
     wait
+    rc="$(cat "$work"/c?.rc | tr '\n' ' ')"
+    err="$(cat "$work"/c?.err)"
     check "#149-AC2.5 eight writes at once: all exit 0" bash -c 'cat '"$work"'/c?.rc | sort -u | tr -d "\n" | grep -qx 0'
     for i in 1 2 3 4 5 6 7 8; do
         check "#149-AC2.5 the write 'parallel $i' is in the file" has_text "parallel $i"
@@ -499,8 +501,7 @@ test_ac3_3_rewritten() {
     p done "before rebase"
     local old
     old=$(short)
-    gw commit -q --amend --no-edit --date "2020-01-01T00:00:00Z" -m "feat: keeps its message"
-    gw -c user.name=other commit -q --amend --reset-author --no-edit
+    GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" gw commit -q --amend --no-edit --date "2020-01-01T00:00:00Z"
     check "#149-AC3.3 (fixture) the SHA changed" bash -c '[ "'"$old"'" != "'"$(short)"'" ]'
     p check
     check "#149-AC3.3 a SHA that is no longer reachable, with its commit message still on the branch, is reported, not an error (exit 0)" rc_is 0
@@ -512,7 +513,7 @@ test_ac3_3_rewritten() {
     wcommit "feat: merged work"
     p done "merged one"
     # main takes the same work under another SHA (a squash or cherry-pick) and the branch merges it back
-    g cherry-pick -q "$(gw rev-parse HEAD)" 2>/dev/null
+    GIT_COMMITTER_DATE="2021-01-01T00:00:00Z" g cherry-pick "$(gw rev-parse HEAD)" >"$work/cp.log" 2>&1
     gw reset -q --hard main
     p check
     check "#149-AC3.3 the same after a reset onto main, which holds the commit under a new SHA (exit 0)" rc_is 0
@@ -551,9 +552,15 @@ test_ac3_running() {
     p check
     check "#149-AC3 nor as a suffix (web vs other-web)" rc_is 1
     printf 'web\n' >"$sd/networks"
-    p running network:web
+    printf 'other\n' >"$sd/containers"
+    p running container:web
     p check
     check "#149-AC3 a container name is not looked up among networks" rc_is 1
+    printf 'web\n' >"$sd/containers"
+    printf 'other\n' >"$sd/networks"
+    p running network:web
+    p check
+    check "#149-AC3 and a network name is not looked up among containers" rc_is 1
     p running container:web
     printf 'web\n' >"$sd/containers"
     PROGRESS_DOCKER_FAIL=1 p check
