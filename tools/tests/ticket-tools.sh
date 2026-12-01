@@ -51,7 +51,7 @@ put_issue() {
     local n="$1" body="$2" labels="${3-ticket,type: feat}" state="${4-open}" created="${5-2026-01-01T00:00:00Z}" title="${6-feat(tools): a thing}"
     printf '%s' "$body" >"$STUB_DIR/body.tmp"
     jq -nc --argjson n "$n" --rawfile b "$STUB_DIR/body.tmp" --arg l "$labels" --arg s "$state" --arg c "$created" --arg t "$title" \
-        '{number:$n, state:$s, title:$t, body:$b, labels:($l | split(",") | map(select(. != "") | {name:.})), assignees:[],
+        '{number:$n, id:(9000 + $n), state:$s, title:$t, body:$b, labels:($l | split(",") | map(select(. != "") | {name:.})), assignees:[],
           created_at:$c, updated_at:"2026-05-01T00:00:00Z", html_url:("https://github.com/rodgallert/Elysium/issues/" + ($n|tostring))}' \
         >"$STUB_DIR/issue/$n.json"
     echo '[]' >"$STUB_DIR/comments/$n.json"
@@ -75,12 +75,15 @@ fault() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$STUB_DIR/faults"
 # spec_issue <n> [approval time] [extra body lines]: an approved spec; created 2026-01-01, approved 2026-01-02
 spec_issue() {
     local n="$1" at="${2:-2026-01-02T00:00:00Z}" body
-    printf -v body 'Epic: #62\n\n## Goal\nA goal.\n\n## Out of scope\nNone.\n%s\nApproved: https://github.com/%s/issues/%s#issuecomment-5001\n' "${3-}" "$repo" "$n"
+    printf -v body 'Epic: #62\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#%s-AC1:** one\n\n## Out of scope\nNone.\n%s\nApproved: https://github.com/%s/issues/%s#issuecomment-5001\n' "$n" "${3-}" "$repo" "$n"
     put_issue "$n" "$body"
     put_comment "$n" 5001 "Issue last edited $at"
 }
 put_issue_body_append() { # <n> <text>: add a line at the end of the body
     jq -c --arg t "$2" '.body = (.body | rtrimstr("\n")) + "\n" + $t + "\n"' "$STUB_DIR/issue/$1.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/$1.json"
+}
+put_trailer() { # <n> <line>: add a bookkeeping line the way the script does: before the Approved: line, which stays last
+    jq -c --arg t "$2" '.body |= (if test("\nApproved: [^\n]*\n?$") then sub("\n*(?<a>Approved: [^\n]*\n?)$"; "\n\n" + $t + "\n\n" + .a) else (rtrimstr("\n") + "\n" + $t + "\n") end)' "$STUB_DIR/issue/$1.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/$1.json"
 }
 body_of() { jq -j .body "$STUB_DIR/issue/$1.json"; }
 state_of() { jq -r .state "$STUB_DIR/issue/$1.json"; }
@@ -631,7 +634,7 @@ test_ac4_ready() {
     started_issue 20
     t ready 20
     check "#70-AC4.3 ready without a PR: line: exit 1, no board move" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(writes board)"' -eq 0 ]'
-    put_issue_body_append 20 "PR: #9"
+    t review 20 9
     t ready 20
     check "#70-AC4 ready with a PR: line: board Ready to Merge" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(board_of 20)"'" = "Ready to Merge" ]'
     check "#70-AC4.10 ends with ok" bash -c '[ "$(tail -1 <<<"$1")" = ok ]' _ "$out"
@@ -949,15 +952,14 @@ test_linked_branch() {
     spec_issue 20
     echo feat/a-thing >>"$STUB_DIR/branches"
     t start 20
-    check "#70-AC2.9 a branch of that name that is not linked to the issue is refused, naming it, no write" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "feat/a-thing" <<<"$1" && grep -qi "not linked" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$out
-$err"
+    check "#111-AC3.7 a branch of that name that is not linked to the issue is not touched: the new branch is feat/a-thing-2" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "feat/a-thing-2" "'"$STUB_DIR"'/branches" && [ "$(tail -1 "'"$STUB_DIR"'/linked" | cut -f2)" = feat/a-thing-2 ]'
 
     new_world
     spec_issue 20
     echo feat/a-thing >>"$STUB_DIR/branches"
     link_branch 21 feat/a-thing
     t start 20
-    check "#70-AC2.9 a branch linked to another issue is refused" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    check "#111-AC3.7 a branch linked to another issue is not used either: feat/a-thing-2" bash -c '[ '"$rc"' -eq 0 ] && [ "$(tail -1 "'"$STUB_DIR"'/linked")" = "$(printf "20\tfeat/a-thing-2")" ]'
 
     new_world
     spec_issue 20
@@ -1047,12 +1049,391 @@ test_lint() {
     fi
 }
 
+# ---- #111-AC1: file --label and the sub-issue link --------------------------------------------------------------------
+
+labels_of() { jq -c '[.labels[].name]' "$STUB_DIR/issue/$1.json"; }
+file_args() { echo --title "feat(tools): a thing" --type feat --epic 62 --body-file "$work/body.md"; }
+# shellcheck disable=SC2046 # file_args words are plain
+tf() { t file $(file_args) "$@"; }
+
+test_111_ac1() {
+    new_world
+    file_body
+    tf --label security
+    check "#111-AC1 file --label security: exit 0, labels ticket, type: feat and security" bash -c '[ '"$rc"' -eq 0 ] && [ "$1" = "[\"ticket\",\"type: feat\",\"security\"]" ]' _ "$(labels_of 101)"
+    check "#111-AC1 the new issue is a real sub-issue of the epic (one sub-issues API link, its issue id)" bash -c '[ "$(cat "'"$STUB_DIR"'/subs")" = "$(printf "62\t9101")" ] && [ '"$(writes sublink)"' -eq 1 ]'
+    check "#111-AC1.10 the output names the label added and the epic it was linked to" bash -c 'grep -q "^label: security" <<<"$1" && grep -q "^epic: linked to #62" <<<"$1" && [ "$(tail -1 <<<"$1")" = ok ]' _ "$out"
+    check "#111-AC1.8 every call carries the owner token only" bash -c '! grep -q "gho_stubActive" "'"$STUB_DIR"'/calls.log"'
+
+    new_world
+    file_body
+    tf
+    check "#111-AC1.2 zero --label options: just ticket and the type label, still linked" bash -c '[ '"$rc"' -eq 0 ] && [ "$1" = "[\"ticket\",\"type: feat\"]" ] && [ '"$(writes sublink)"' -eq 1 ]' _ "$(labels_of 101)"
+    new_world
+    file_body
+    tf --label security --label stretch --label SECURITY --label Stretch
+    check "#111-AC1.2 several --label options, duplicates added once" bash -c '[ '"$rc"' -eq 0 ] && [ "$1" = "[\"ticket\",\"type: feat\",\"security\",\"stretch\"]" ]' _ "$(labels_of 101)"
+    new_world
+    file_body
+    tf --label SeCuRiTy --label stretch --label epic
+    check "#111-AC1.1 --label matches an existing label case-insensitively (stored with the repo's spelling), three labels" bash -c '[ '"$rc"' -eq 0 ] && [ "$1" = "[\"ticket\",\"type: feat\",\"security\",\"stretch\",\"epic\"]" ]' _ "$(labels_of 101)"
+
+    new_world
+    file_body
+    tf --label security --label nonesuch
+    check "#111-AC1.1 a label that does not exist: exit 1 naming it, nothing filed, nothing created" bash -c '[ '"$rc"' -eq 1 ] && grep -qF nonesuch <<<"$1" && [ '"$(writes create)"' -eq 0 ] && [ '"$(writes label)"' -eq 0 ]' _ "$err"
+
+    new_world
+    file_body
+    put_issue 64 $'Epic: #1\n' "ticket" open
+    t file --title "feat(tools): a thing" --type feat --epic 64 --body-file "$work/body.md"
+    check "#111-AC1.1 an Epic: line naming an issue that is not labelled epic fails before filing" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(writes create)"' -eq 0 ]'
+    printf 'Epic: #999\n\n## Goal\nx\n' >"$work/body2.md"
+    t file --title "feat(tools): a thing" --type feat --epic 999 --body-file "$work/body2.md"
+    check "#111-AC1.1 an epic number that is no issue of this repository: exit 1, nothing filed" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(writes create)"' -eq 0 ]'
+    printf 'Epic: other/repo#62\n\n## Goal\nx\n' >"$work/body2.md"
+    t file --title "feat(tools): a thing" --type feat --epic 62 --body-file "$work/body2.md"
+    check "#111-AC1.1 an Epic: line naming another repository's issue is refused, nothing filed" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(writes create)"' -eq 0 ]'
+
+    new_world
+    file_body
+    jq -c '.state = "closed"' "$STUB_DIR/issue/62.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/62.json"
+    tf
+    check "#111-AC1.3 a closed epic is refused, nothing filed" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(writes create)"' -eq 0 ] && grep -qi closed <<<"$1"' _ "$err"
+
+    new_world
+    file_body
+    fault '*-X POST*sub_issues*' 99 502
+    tf --label security
+    check "#111-AC1.6 the link fails after the issue was created: exit 1, names the issue number and the step" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "#101" <<<"$1" && grep -qi "sub-issue" <<<"$1" && [ '"$(writes create)"' -eq 1 ]' _ "$err"
+    rm "$STUB_DIR/faults"
+    tf --label security --issue 101
+    check "#111-AC1.6 --issue finishes the link without a second issue" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes create)"' -eq 1 ] && [ "$(cat "'"$STUB_DIR"'/subs")" = "$(printf "62\t9101")" ]'
+    tf --label security --issue 101
+    check "#111-AC1.7 linking an issue that is already a sub-issue is a no-op: exit 0, one link write" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes sublink)"' -eq 1 ] && grep -q "already" <<<"$1"' _ "$out"
+}
+
+# ---- #111-AC3: done for a PR that closed the issue, ready comment, branch names ----------------------------------------
+
+put_closers() { echo "$2" >"$STUB_DIR/closers/$1.json"; }
+closer() { # <number> <merged> <base> <cross>
+    printf '{"number":%s,"merged":%s,"baseRefName":"%s","isCrossRepository":%s}' "$1" "$2" "$3" "$4"
+}
+
+test_111_ac3_done() {
+    mkdir -p "$work/none"
+    new_world
+    mkdir -p "$STUB_DIR/closers"
+    started_issue 36
+    put_closers 36 "[$(closer 98 true main false)]"
+    t 'done' 36
+    check "#111-AC3 done on an issue another ticket's PR closed: exit 0, PR: #98 line added, board Done, closed, comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(tail -1 <<<"$1")" = "PR: #98" ] && [ "'"$(board_of 36)"'" = Done ] && [ "'"$(state_of 36)"'" = closed ]' _ "$(body_of 36)"
+    check "#111-AC3 ... the comment reads Done in #98." bash -c 'grep -qF "Done in #98." <<<"$1"' _ "$(comments_of 36)"
+    check "#111-AC3.10 done prints which PR it found" bash -c 'grep -q "#98" <<<"$1"' _ "$out"
+
+    new_world
+    mkdir -p "$STUB_DIR/closers"
+    started_issue 36
+    t 'done' 36
+    check "#111-AC3.1 done with no merged closing PR: exit 1 naming the issue, nothing written" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "#36" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+
+    local bad
+    for bad in "$(closer 98 false main false)" "$(closer 98 true release/x-1.0 false)" "$(closer 98 true main true)"; do
+        new_world
+        mkdir -p "$STUB_DIR/closers"
+        started_issue 36
+        put_closers 36 "[$bad]"
+        t 'done' 36
+        check "#111-AC3.8 a closing PR that is not merged into main of this repository does not count: $bad" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    done
+    new_world
+    mkdir -p "$STUB_DIR/closers"
+    started_issue 36
+    put_comment 36 7001 "Mentions #98 in passing."
+    t 'done' 36
+    check "#111-AC3.8 a PR that only mentions the issue does not count (it is not among its closing references)" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+
+    new_world
+    mkdir -p "$STUB_DIR/closers"
+    started_issue 36
+    put_closers 36 "[$(closer 98 true main false),$(closer 99 true main false)]"
+    t 'done' 36
+    check "#111-AC3.8 two candidate PRs: refused, naming both, nothing written" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "#98" <<<"$1" && grep -qF "#99" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+
+    new_world
+    mkdir -p "$STUB_DIR/closers"
+    started_issue 36
+    put_closers 36 "[$(closer 98 true main false)]"
+    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/98.json"
+    fault '*item-edit*' 99 502
+    t 'done' 36
+    check "#111-AC3.6 the board move fails after the PR: line was added: exit 1" bash -c '[ '"$rc"' -eq 1 ] && [ "$(grep -c "^PR: " <<<"$1")" -eq 1 ]' _ "$(body_of 36)"
+    rm "$STUB_DIR/faults"
+    t 'done' 36
+    check "#111-AC3.6 a re-run finishes the move without a second PR: line" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^PR: " <<<"$1")" -eq 1 ] && [ "'"$(board_of 36)"'" = Done ]' _ "$(body_of 36)"
+    t 'done' 36
+    check "#111-AC3.3 done on an issue that is already Done is a no-op that exits 0" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && [ '"$(writes body)"' -eq 1 ]'
+}
+
+test_111_ac3_ready() {
+    new_world
+    started_issue 20
+    t review 20 9
+    t ready 20
+    check "#111-AC3 ready posts a comment: Ready to merge: #9." bash -c '[ '"$rc"' -eq 0 ] && grep -qF "Ready to merge: #9." <<<"$1" && [ "'"$(board_of 20)"'" = "Ready to Merge" ]' _ "$(comments_of 20)"
+    t ready 20
+    check "#111-AC3.7 ready twice posts one ready comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "Ready to merge: #9." <<<"$1")" -eq 1 ]' _ "$(comments_of 20)"
+
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    t ready 20
+    check "#111-AC3.3 ready on an issue that is not In review (no review step) is refused, nothing written" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    put_comment 20 7002 $'In review: #9.\n\n<!-- ticket.sh:review:9 -->' someone-else
+    t ready 20
+    check "#111-AC3.8 a review comment by another account does not count" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+}
+
+slug_case() { # <title after the type prefix> <expected branch>
+    new_world
+    spec_issue 20
+    jq -c --arg t "feat(x): $1" '.title = $t' "$STUB_DIR/issue/20.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/20.json"
+    t start 20
+    check "#111-AC3 branch for '$1' is $2 (at most 40 characters after the type)" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "$1" "'"$STUB_DIR"'/branches" && [ "$(( ${#1} - 5 ))" -le 40 ]' _ "$2"
+}
+
+test_111_ac3_branches() {
+    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-ddddddddd
+    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc dddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-dddddddddd
+    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc
+    slug_case "abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij" feat/abcdefghij-abcdefghij-abcdefghij-abcdefghij
+    slug_case "$(printf 'x%.0s' $(seq 1 60))" "feat/$(printf 'x%.0s' $(seq 1 40))"
+    slug_case "produção de relatórios mensais para a diretoria" feat/produ-o-de-relat-rios-mensais-para-a
+    slug_case "!!! ???" feat/issue-20
+
+    new_world
+    spec_issue 20
+    echo feat/a-thing >>"$STUB_DIR/branches"
+    echo feat/a-thing-2 >>"$STUB_DIR/branches"
+    t start 20
+    check "#111-AC3.7 a third collision gets -3" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "feat/a-thing-3" "'"$STUB_DIR"'/branches"'
+    t start 20
+    check "#111-AC3.7 a re-run keeps the branch it chose (the Branch: line)" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "already started on feat/a-thing-3" <<<"$1" && [ '"$(writes develop)"' -eq 1 ]' _ "$out"
+}
+
+# ---- #111-AC4: body edits that survive another editor -------------------------------------------------------------------
+
+# the body of a started issue with the PR: line left out, as an editor who read it before our write would write it back
+stale_with() { # <issue> <text>: the body now, with <text> added to the Goal section
+    body_of "$1" | awk -v t="$2" '{print} /^A goal\.$/ {print t}'
+}
+
+test_111_ac4() {
+    new_world
+    started_issue 20
+    put_trailer 20 "Branch: feat/a-thing"
+    stale_with 20 "Spec text from another editor." >"$work/stale"
+    mkdir -p "$STUB_DIR/clobbers"
+    cp "$work/stale" "$STUB_DIR/clobbers/20.1"
+    t review 20 9
+    check "#111-AC4.5 two writers: the PR: line and the other editor's spec text are both in the final body" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "PR: #9" <<<"$1" && grep -qx "Spec text from another editor." <<<"$1" && [ "$(grep -c "^PR: " <<<"$1")" -eq 1 ]' _ "$(body_of 20)"
+    check "#111-AC4.10 one retry line naming the issue and the attempt, and no body text printed" bash -c 'grep -q "^retry: #20 attempt 2" <<<"$1" && ! grep -q "Spec text" <<<"$1"' _ "$out"
+    check "#111-AC4.4 the retry waited 1 s" bash -c '[ "$(tr "\n" " " <"'"$STUB_DIR"'/sleeps")" = "1 " ]'
+
+    new_world
+    started_issue 20
+    stale_with 20 "Spec text from B." >"$work/stale"
+    mkdir -p "$STUB_DIR/clobbers"
+    cp "$work/stale" "$STUB_DIR/clobbers/20.1"
+    # C writes after our second write, from B's body
+    awk '{print} /^Spec text from B\.$/ {print "Spec text from C."}' "$work/stale" >"$STUB_DIR/clobbers/20.2"
+    t review 20 9
+    check "#111-AC4.5 three writers: our PR: line, B's text and C's text are all kept" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "PR: #9" <<<"$1" && grep -qx "Spec text from B." <<<"$1" && grep -qx "Spec text from C." <<<"$1"' _ "$(body_of 20)"
+
+    new_world
+    started_issue 20
+    mkdir -p "$STUB_DIR/clobbers"
+    local k
+    for k in 1 2 3 4 5; do stale_with 20 "Editor $k." >"$STUB_DIR/clobbers/20.$k"; done
+    t review 20 9
+    check "#111-AC4.4 five lost tries: exit 1, waits of 1, 2, 4 and 8 s, the refusal names the line" bash -c '[ '"$rc"' -eq 1 ] && [ "$(tr "\n" " " <"'"$STUB_DIR"'/sleeps")" = "1 2 4 8 " ] && grep -qF "PR: #9" <<<"$1"' _ "$err"
+    check "#111-AC4.4 ... and the body is left as the other editor left it (no PR: line)" bash -c '! grep -q "^PR: " <<<"$1" && grep -qx "Editor 1\." <<<"$1"' _ "$(body_of 20)"
+    check "#111-AC4.10 four retry lines, attempts 2 to 5" bash -c '[ "$(grep -c "^retry: #20 attempt " <<<"$1")" -eq 4 ] && grep -q "attempt 5" <<<"$1"' _ "$out"
+
+    new_world
+    started_issue 20
+    put_trailer 20 "Branch: feat/a-thing"
+    # the editor writes right after our first read in the edit (the 2nd read of the command): our pre-write read sees it
+    mkdir -p "$STUB_DIR/afterget"
+    stale_with 20 "A person's edit." >"$STUB_DIR/afterget/20.2"
+    t review 20 9
+    check "#111-AC4.3 a body changed by someone else between read and write is never overwritten: both kept" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "PR: #9" <<<"$1" && grep -qx "A person.s edit\." <<<"$1"' _ "$(body_of 20)"
+
+    new_world
+    started_issue 20
+    t review 20 9
+    t review 20 9
+    check "#111-AC4.7 a change already present is not added again: one PR: line, one body write" bash -c '[ "$(grep -c "^PR: " <<<"$1")" -eq 1 ] && [ '"$(writes body)"' -eq 1 ]' _ "$(body_of 20)"
+
+    new_world
+    started_issue 20
+    local filler
+    filler="$(head -c 65520 /dev/zero | tr '\0' 'x')"
+    put_issue_body_append 20 "$filler"
+    t review 20 9
+    check "#111-AC4.2 a body one more line would push over 65,536 characters: exit 1, clear message, no write" bash -c '[ '"$rc"' -eq 1 ] && grep -q "65,536" <<<"$1" && [ '"$(writes body)"' -eq 0 ]' _ "$err"
+
+    new_world
+    started_issue 20
+    fault '*-X PATCH*issues/20*' 1 502
+    t review 20 9
+    check "#111-AC4.6 a write that fails with a 5xx is retried by the gh wrapper, and the check still passes" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^PR: " <<<"$1")" -eq 1 ]' _ "$(body_of 20)"
+    new_world
+    started_issue 20
+    fault '*-X PATCH*issues/20*' 1 502 after
+    t review 20 9
+    check "#111-AC4.6 a write whose answer was lost after it took effect: one PR: line" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^PR: " <<<"$1")" -eq 1 ]' _ "$(body_of 20)"
+}
+
+# ---- #111-AC5: the idea form and needs-spec --------------------------------------------------------------------------------
+
+idea_body() { printf 'Epic: #62\n\n## Goal\nA goal.\n\n## Context\nSome context.\n\n## Open questions\n- One?\n' >"$work/idea.md"; }
+
+test_111_ac5() {
+    local tpl="$tools/../.github/ISSUE_TEMPLATE/idea.md"
+    check "#111-AC5 idea.md has the sections Goal, Context and Open questions" bash -c 'grep -q "^## Goal" "$1" && grep -q "^## Context" "$1" && grep -q "^## Open questions" "$1"' _ "$tpl"
+    check "#111-AC5 idea.md closes saying the spec is written and approved before the work starts" bash -c 'grep -qi "spec is written and approved before the work starts" "$1"' _ "$tpl"
+    check "#111-AC5 idea.md carries the needs-spec label" grep -q "needs-spec" "$tpl"
+
+    new_world
+    idea_body
+    t file --idea --title "feat(tools): an idea" --type feat --epic 62 --body-file "$work/idea.md"
+    check "#111-AC5 file --idea: labels ticket, type and needs-spec, and the label is created when missing" bash -c '[ '"$rc"' -eq 0 ] && [ "$1" = "[\"ticket\",\"type: feat\",\"needs-spec\"]" ] && [ '"$(writes label)"' -eq 1 ]' _ "$(labels_of 101)"
+    new_world
+    idea_body
+    echo needs-spec >"$STUB_DIR/labels"
+    printf 'ticket\nepic\ntype: feat\nneeds-spec\n' >"$STUB_DIR/labels"
+    t file --idea --title "feat(tools): an idea" --type feat --epic 62 --body-file "$work/idea.md"
+    check "#111-AC5 file --idea: an existing needs-spec label is not created again" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes label)"' -eq 0 ]'
+
+    new_world
+    printf 'Epic: #62\n\n## Context\nNo goal.\n' >"$work/idea.md"
+    t file --idea --title "feat(tools): an idea" --type feat --epic 62 --body-file "$work/idea.md"
+    check "#111-AC5.1 --idea with a missing Goal fails before anything is filed" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(writes create)"' -eq 0 ] && [ '"$(writes label)"' -eq 0 ]'
+
+    new_world
+    spec_issue 20
+    jq -c '.labels += [{name:"needs-spec"}]' "$STUB_DIR/issue/20.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/20.json"
+    t start 20
+    check "#111-AC5.3 start on a needs-spec issue is refused even with an Approved: line, saying to write the spec first" bash -c '[ '"$rc"' -eq 1 ] && grep -qi "needs-spec" <<<"$1" && grep -qi "spec first" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+
+    new_world
+    put_issue 20 $'Epic: #62\n\n## Goal\nA goal.\n\n## Context\nNone.\n\n## Open questions\n- One?\n\nApproved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-5001\n'
+    put_comment 20 5001 "Issue last edited 2026-01-02T00:00:00Z"
+    t start 20
+    check "#111-AC5.3 the label removed but the body still an idea (no criteria): start refuses, no write" bash -c '[ '"$rc"' -eq 1 ] && grep -qi "acceptance criteria" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+}
+
+# ---- #111-AC6: approve and the Approved: line at the end -----------------------------------------------------------------
+
+approved_last() { [ "$(grep -v '^[[:space:]]*$' <<<"$1" | tail -1 | cut -c1-10)" = "Approved: " ]; }
+
+test_111_ac6() {
+    local b
+    new_world
+    printf -v b 'Epic: #62\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n\n## Out of scope\nNone.\n'
+    put_issue 20 "$b"
+    put_edits 20 "[$(jq -nc --arg d "$b" '{createdAt:"2026-02-01T10:00:00Z", diff:$d}')]"
+    t approve 20
+    check "#111-AC6 approve: exit 0, an Issue last edited <time> comment, the Approved: line is the body's last line" bash -c '[ '"$rc"' -eq 0 ] && [ "$(comments_of_20)" = "Issue last edited 2026-02-01T10:00:00Z" ] && tail -1 <<<"$1" | grep -q "^Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-"' _ "$(body_of 20)"
+    check "#111-AC6 the Approved: line points at that comment (id 6000), and the comment and the edit happen in one run" bash -c 'tail -1 <<<"$1" | grep -qx "Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-6000" && [ '"$(writes comment)"' -eq 1 ] && [ '"$(writes body)"' -eq 1 ]' _ "$(body_of 20)"
+    t start 20
+    check "#111-AC6 the spec gate accepts what approve wrote; start puts the Branch: line before the Approved: line, which stays last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep -q "^Approved: " && grep -qx "Branch: feat/a-thing" <<<"$1" && [ "$(grep -n "^Branch: " <<<"$1" | cut -d: -f1)" -lt "$(grep -n "^Approved: " <<<"$1" | cut -d: -f1)" ]' _ "$(body_of 20)"
+    t review 20 9
+    check "#111-AC6 review: the PR: line follows Branch:, Approved: still last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep -q "^Approved: " && [ "$(grep -A1 "^Branch: " <<<"$1" | tail -1)" = "PR: #9" ]' _ "$(body_of 20)"
+    t ready 20
+    check "#111-AC6 ready reads the PR: line above the Approved: line" bash -c '[ '"$rc"' -eq 0 ]'
+
+    new_world
+    put_issue 20 "$b"
+    put_edits 20 "[$(jq -nc --arg d "$b" '{createdAt:"2026-02-01T10:00:00Z", diff:$d}')]"
+    t approve 20
+    local before
+    before=$(all_writes)
+    t approve 20
+    check "#111-AC6.7 approve twice with no edit in between posts one comment and writes nothing more" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && [ '"$(all_writes)"' -eq '"$before"' ]'
+
+    # an older Approved: line is replaced; one under Epic: is moved to the end
+    new_world
+    printf -v b 'Epic: #62\nApproved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-1\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n\n## Out of scope\nNone.\n'
+    put_issue 20 "$b"
+    put_edits 20 "[$(jq -nc --arg d "$b" '{createdAt:"2026-02-01T10:00:00Z", diff:$d}')]"
+    t start 20
+    check "#111-AC6.3 the gate refuses an Approved: line that is not the last, naming where it is and saying to run approve" bash -c '[ '"$rc"' -eq 1 ] && grep -q "line 2" <<<"$1" && grep -q "ticket.sh approve" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+    t approve 20
+    check "#111-AC6.3 approve moves it: exactly one Approved: line, last, the old link gone" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "^Approved: .*#issuecomment-6000$" && head -2 <<<"$1" | tail -1 | grep -qx ""' _ "$(body_of 20)"
+
+    # a body with an Approved: line at the end already, older than the spec edit: approve takes a new approval
+    new_world
+    printf -v b 'Epic: #62\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n\n## Out of scope\nNone.\n\nApproved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-5001\n'
+    put_issue 20 "$b"
+    put_comment 20 5001 "Issue last edited 2026-01-02T00:00:00Z"
+    put_edits 20 "[$(jq -nc --arg d "${b/A goal./A new goal.}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --arg d "$b" '{createdAt:"2026-01-01T00:00:00Z", diff:$d}')]"
+    t approve 20
+    check "#111-AC6 a spec edit newer than the approval: approve posts a new comment with the time of the last edit and replaces the line" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && comments_of_20 | grep -qx "Issue last edited 2026-03-01T00:00:00Z" && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "issuecomment-6001$"' _ "$(body_of 20)"
+
+    # after a bookkeeping-only edit nothing has to be approved again
+    new_world
+    printf -v b 'Epic: #62\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n\n## Out of scope\nNone.\n\nApproved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-5001\n'
+    put_issue 20 "$b"
+    put_comment 20 5001 "Issue last edited 2026-01-02T00:00:00Z"
+    put_edits 20 "[$(jq -nc --arg d "${b/Epic: #62/Epic: #62
+Estimate: 3 points}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --arg d "$b" '{createdAt:"2026-01-01T00:00:00Z", diff:$d}')]"
+    t approve 20
+    check "#111-AC6.3 approve after a bookkeeping-only edit does not demand re-approval: exit 0, no new comment, no write" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(all_writes)"' -eq 0 ]'
+
+    # refusals
+    new_world
+    put_issue 20 $'Epic: #62\n\nJust some text.\n'
+    t approve 20
+    check "#111-AC6.1 an issue with no ticket template sections is refused, no write" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    new_world
+    printf -v b 'Epic: #62\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n'
+    put_issue 20 "$b" "ticket,type: feat,needs-spec"
+    t approve 20
+    check "#111-AC6.1 an issue labelled needs-spec is refused, no write" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    new_world
+    put_issue 20 "$b" "ticket,type: feat" closed
+    t approve 20
+    check "#111-AC6.1 approve on a closed issue is refused, no write" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    t approve
+    check "#111-AC6 approve without a number is a usage error (exit 2)" rc_is 2
+}
+comments_of_20() { comments_of 20; }
+
+# ---- #111: the skill and the docs ------------------------------------------------------------------------------------------
+
+test_111_docs() {
+    local skill="$tools/../.claude/skills/ticket-flow/SKILL.md" wf="$tools/../Docs/workflow.md"
+    check "#111-AC6 the skill uses tools/ticket.sh approve instead of hand edits" grep -qF "tools/ticket.sh approve" "$skill"
+    check "#111-AC6 workflow.md names tools/ticket.sh approve" grep -qF "tools/ticket.sh approve" "$wf"
+    check "#111-AC1 the skill documents --label" grep -qF -- "--label" "$skill"
+    check "#111-AC3 the skill says ready comments Ready to merge" grep -qF "Ready to merge" "$skill"
+    check "#111-AC5 the skill says an idea is Backlog or stretch, never a committed sprint ticket" bash -c 'grep -qi "never a committed" "$1" && grep -q "needs-spec" "$1"' _ "$skill"
+    check "#111-AC5 workflow.md (Specs and tests, Sprints) says an idea is Backlog or stretch, never committed" bash -c '[ "$(grep -ci "needs-spec" "$1")" -ge 2 ] && grep -qi "never a committed" "$1"' _ "$wf"
+}
+
 for fn in test_ac1 test_ac1_1_inputs test_ac1_2_boundaries test_ac1_6_account test_ac1_8_permissions test_ac1_9_environment \
     test_ac1_10_observability test_ac2_start test_ac2_1_inputs test_ac2_2_3_state test_ac2_5_concurrency test_ac2_6_partial \
     test_ac2_9_branch_names test_ac3_gate test_ac3_1_inputs test_ac3_2_boundaries test_ac3_4_time test_ac3_6_partial \
     test_ac3_9_query test_ac4_review test_ac4_ready test_ac4_done test_ac4_file test_ac5_retries test_ac5_4_timeout \
     test_real_history test_trusted_comments test_linked_branch test_file_guards test_rate_limit_waits \
-    test_ac5_5_isolation test_ac5_6_nth_call test_ac5_9_jq test_ac6_docs test_lint; do
+    test_ac5_5_isolation test_ac5_6_nth_call test_ac5_9_jq test_ac6_docs test_111_ac1 test_111_ac3_done \
+    test_111_ac3_ready test_111_ac3_branches test_111_ac4 test_111_ac5 test_111_ac6 test_111_docs test_lint; do
     echo "== $fn"
     filter_run "$fn"
 done
