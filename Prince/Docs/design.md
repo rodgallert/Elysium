@@ -1,6 +1,6 @@
 # Prince v0.1 design
 
-**Status: draft.** Not approved; the approval is the PO's comment on #158 (`Docs/workflow.md`, "Specs and tests"). Phase 1 of `ROADMAP.md`, filed under #157. The rules for this document are in `Docs/workflow.md`, "Product-first design": it states what Prince v0.1 is, the flows that decide what the shared services must offer, and the list of services with what Prince expects from each. Each service is then designed against this list (Phases 2 to 4 and the phases added for Vitae and Haven) and Prince is built last.
+**Status: draft.** Not approved yet; the approval is the PO's comment on #158 (`Docs/workflow.md`, "Specs and tests"). Phase 1 of `ROADMAP.md`, filed under #157. The rules for this document are in `Docs/workflow.md`, "Product-first design": it states what Prince v0.1 is, the flows that decide what the shared services must offer, and the list of services with what Prince expects from each. Each service is then designed against this list (Phases 2 to 4 and the phases added for Vitae and Haven) and Prince is built last.
 
 Prince is an app where people manage and sell digital products. A **producer** (the seller, for example a digital influencer) signs up, sets up where they get paid, creates a **product** (name and image) and one or more **offers** for it, and publishes a checkout link. A **buyer** opens the link, fills a short form, pays, and gets access to what they bought.
 
@@ -52,7 +52,7 @@ Each kind of data has exactly one owner. Prince's own database is Postgres (PO d
 | Producer payout and identity (KYC) data: legal name, CPF, bank account or Pix key, and what the gateways need to accept a payee | Masquerade | Entered on Masquerade's own screen (F11). Sent in flight to Vitae for registration and not kept there. |
 | Buyer personal data: name, email, CPF | Masquerade | Created at purchase through Masquerade's API with prefilled data and no password (F7). CPF is **always** collected, because invoices are issued (PO decision, 2026-12-01); it passes through checkout in flight to Masquerade and is not stored by Prince. Never logged. |
 | Which apps an account has activated, and which app requested the account's creation | Masquerade | Per `Docs/platform-design.md`, section 5. |
-| Producer profile that is not personal data (store name shown on checkout, settings) | Prince's database | Where a store name counts as personal data it moves to Masquerade; to be settled in Masquerade's design (see `Open questions`). |
+| Producer profile that is not personal data (store name shown on checkout, settings) | Prince's database | The store name is Prince brand data (decision 48); the producer's legal name stays in Masquerade. |
 | Products (name, description, reference to the image) | Prince's database | The product image file is owned by Haven; Prince keeps its opaque reference. |
 | Product delivery content: the reference to the ebook file in Haven, or the external video link the producer provides | Prince's database | The ebook file itself is Haven's. The external link is not personal data; it is only shown after payment (F7). |
 | Offers: price, reference price, enabled payment methods, order of creation, active or inactive, stub | Prince's database | Offers are **deactivated, never hard-deleted**. The product's main offer is a reference that may point at an inactive offer. The stub is an opaque random slug of at least 64 bits that cannot be guessed. |
@@ -335,19 +335,27 @@ Only the PO's decisions are listed. Dates are when the PO said them; the wording
 44. **Upsell and the order.** The order carries a nullable parent-order link now ("yes").
 45. **Phases.** Vitae and Haven get phases before the Prince build. "Everything past Prince should not have a number in the roadmap yet, let's have that as a to-do." The roadmap update is a follow-up docs ticket.
 46. **Doc length.** "It's ok the design doc is long."
+47. **Where the rules sit** (the PO confirmed the placements, "confirmations and defaults OK"):
+    1. A new buyer account gets two emails: the activation email, sent by Masquerade through Herald, and the purchase email, sent by Prince.
+    2. The gateway order is a Prince setting in v0.1; routing by producer score comes in v0.3.
+    3. The ebook link is issued fresh at each access, never stored.
+    4. Payout data passes through the BFF in flight and is not stored there; Masquerade owns it.
+    5. A negative balance is carried forward against future sales.
+    6. Each service has its own settings table (key/value), as in decision 33.
+48. **Producer-facing and buyer-facing details.**
+    1. The "from" price reads "De ~~R$ x~~ por **R$ y**" (the "from" price struck through), with no extra label.
+    2. An admin requests a refund in v0.1 through a protected admin API endpoint (Masquerade admin role); there is no UI until the back office in v0.2.
+    3. A card order pending for extra authentication (3-D Secure) waits as long as the Pix QR setting (default 30 minutes), then is `canceled`.
+    4. The store name is Prince brand data; the legal name is in Masquerade.
+    5. There is no per-product link in v0.1; the stub is per offer.
+    6. The retype message after a card failover shows the new instalment terms.
+    7. The gateway order is fixed in v0.1; per producer, by score, in v0.3.
 
 ## Open questions
 
-Only what is still undecided. The PO answers or parks each with a reason before the design is approved (#158-AC5.2).
+Only what is still undecided; the other questions were answered on 2026-12-01 (decisions 47 and 48). The PO answers or parks each with a reason before the design is approved (#158-AC5.2).
 
 1. **Which payment gateways?** Decided: several, two sandboxes in v0.1, spike #160 on Mercado Pago, Asaas and Pagar.me plus a fourth in mind (Sprint 2, one-day time box). The spike answers, per gateway: a free test mode, Pix and card, hosted fields, webhooks, refunds, splits (for the kept interest), payee registration and KYC, whether a Pix QR code can be cancelled, whether card tokens can be reused (for one-click in v0.2), and which decline codes are technical rather than the card's.
-2. **Exact wording of the "from" price.** Decided: "from R$ x for R$ y". Open: whether a label such as "reference price" is added, and any wording the terms need.
 3. **Reserve size and duration.** Decided in v0.2.
-4. **How an admin requests a refund in v0.1.** The back office is v0.2. Options: a protected admin route on the BFF used by a person, or admin requests come only with the back office and the producer asks alone in v0.1.
-5. **How long a card order waits.** A `pending` Pix order ends with the QR expiry; the time a `pending` card order waits for a gateway answer before it is `canceled` is not set.
-6. **Producer store name.** Whether it counts as personal data (settled in Masquerade's design, Phase 2).
-7. **Per-product link.** The stub is per offer. Whether a per-product link that resolves to the main offer also exists in v0.1.
-8. **Instalments after a card failover.** If the second gateway has no instalments, whether that is told to the buyer before they retype the card. This design says the checkout removes the option and re-quotes before the buyer confirms; the PO has not confirmed the wording.
-9. **Gateway order in v0.1.** The ordered list is a Prince setting. Choosing by producer rating and rates is v0.3, with the score. Whether v0.1's order is fixed or may be changed per producer by an admin is not set.
 
 **Follow-ups (not part of this document):** a docs ticket to update `ROADMAP.md` (phases for Vitae and Haven before the Prince build, everything after unnumbered as a to-do list), once this design is approved; #159 for the database rule; the faster-withdrawal credit risk (the platform fronts money before settlement) needs its own decision before v0.2 builds it; one-click purchases need the gateway's reusable-token support checked in the spike.
