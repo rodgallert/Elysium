@@ -95,6 +95,21 @@ Both say what can break and what consumers need to do (move to the new endpoint 
 
 **Versioned contracts soften breaks:** a new API version (`/v2/...`) or message version next to the old one, kept until no consumer uses the old one, is not breaking. Removing the old one later is.
 
+## Product-first design
+
+Elysium is built product-first: a product is designed before the services it uses, and built last. `ROADMAP.md` orders the phases this way, and `Docs/platform-design.md` is the catalogue of shared services and platform rules that every product design draws from.
+
+1. **Design the product first, small.** A product's design phase produces a short design: its scope, its main flows, and the list of shared services it needs. The list has two parts: **missing services** (a service that doesn't exist yet) and **changes to existing ones**. Each change is marked **additive** (existing consumers keep working unchanged) or **breaking** (see [Breaking changes](#breaking-changes)). For each service the list says what the product expects from it and the minimum scope for the product's version. The PO approves the design and its list; later phases stay provisional until then.
+2. **Design each service against those expectations.** Each service design (a new one, or the change to an existing one) starts from the product's expectations, written in product-neutral terms ("hold an amount against an owner until it is released", not "reserve a producer's payout"). It checks every API against one question: **would a second product use this unchanged?** An API that fails the check is reshaped, or the product-specific part moves out of the service.
+3. **Build each service to the scope the product version needs**, not to the full catalogue. A service's other planned capabilities wait for the product that needs them.
+4. **Build the product last**, on the real services.
+
+**Generic services, product rules in the product's BFF.** Shared services stay as generic as possible so they can serve many apps. Rules specific to one product (its pricing, eligibility, what its roles may do, how its screens combine data) live in that product's backend-for-frontend, never in a shared service, and each service design names any rule it refused for that reason. A shared service's documents and code carry no product words (`CLAUDE.md`, "Service isolation").
+
+**When a later product needs a change to a service an earlier product already uses:** it goes through the same list. An **additive** change (a new optional field, endpoint or event; behaviour the earlier product doesn't see) is made and released in the service's next version. A **breaking** change is not made in place: the service gets a new API or message version (`/v2/...`) next to the old one, kept until no consumer uses the old one, so the earlier product is not broken (see [Breaking changes](#breaking-changes), "Versioned contracts"). A change that cannot be done as an additive or versioned one needs the PO's decision before the service design is approved, and is flagged in the issue and the pull request as a breaking change.
+
+When the next product starts, its design lists which of the needed services already exist, which are missing and which must change, and only the missing and changed ones get design work.
+
 ## Specs and tests
 
 Every ticket is specified before it starts and built test-first, with edge cases and failure paths tested, not only the happy path. The rules, in the order a ticket meets them:
