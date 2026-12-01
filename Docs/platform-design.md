@@ -291,11 +291,31 @@ every product. The revocation store gives the same guarantee with a single fast 
 1. **Serves many products at once.** Each record belongs to one product, determined from the
    caller's token, never from the request body.
 2. **Opaque references.** Shared services store ids they don't interpret.
-3. **Owns its data.** One database per service. **Decided:** all on the same Postgres server to
-   keep `docker compose up` light. No service reads another's tables.
+3. **Owns its data.** One database per service. No service reads another service's data. The engine
+   is chosen per service (item 6).
 4. **APIs and events.** HTTP for immediate answers; messages through the broker otherwise
    (section 10).
 5. **Versioned API** (`/v1/...`).
+6. **Database engine per service. Decided (2026-11-30, PO decision on #157).** The default is Postgres, and the services on it share one
+   Postgres server in Compose to keep `docker compose up` light. A service may choose another
+   engine only when its design records the measured or expected need that justifies it. Its design
+   and its decision log record:
+   - how it keeps the outbox rule (a published message is saved in the same transaction as the state
+     change, or by an equivalent atomic write of that engine, and sent afterwards) and idempotent
+     handlers (consumers record processed ids and skip duplicates) with that engine, including the
+     service's own test for a duplicate delivery (section 10.2);
+   - how schema changes (tables, indexes, validators) are versioned in code and applied
+     automatically, and how the engine is backed up;
+   - the engine's local and CI setup in Compose: container, health check, volume, host ports only
+     if stated; a missing or invalid credential or environment variable fails at start with a
+     readable message and no connection string is logged;
+   - the health check and the log line written when its connection fails, without credentials or
+     personal data.
+
+   The zero-trust rules (section 20) and the service-isolation rule apply unchanged: no service
+   reads another service's database, whatever the engine, and a service reaching another's database
+   through a different engine's driver is a boundary violation; every service validates its own
+   tokens.
 
 ## 10. CQRS and messaging — **Decided**
 

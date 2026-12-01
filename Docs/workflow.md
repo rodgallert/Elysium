@@ -198,7 +198,7 @@ Check these on your own branch first; the review checks them again. Items that d
 - [ ] **Spec approved:** the ticket has its spec and the PO's approval is recorded on the issue before the work started; the PR description maps every criterion id and every edge-case id to the tests that cover it.
 - [ ] **Test-first:** the first commit (after the schema) adds the failing tests with minimal stubs so they compile; for compose and infrastructure, the failing smoke, lint or port check; later commits make them pass. Spikes, docs-only tickets and releases are exempt.
 - [ ] **Contracts first:** an API or message change has its OpenAPI document or schema merged before the handlers, with contract tests against it.
-- [ ] **Tests:** new rules have unit tests; new endpoints, handlers and migrations have integration tests against a real Postgres/RabbitMQ (containers), not mocks of them.
+- [ ] **Tests:** new rules have unit tests; new endpoints, handlers and migrations have integration tests against the service's own database engine and RabbitMQ (containers), not mocks of them.
 - [ ] **Failure paths:** every edge-case category of the spec has a tested case or an accepted `n/a`, not only the happy path, including what happens when the database, the broker, Redis or another service is down or slow.
 - [ ] **Security:** no secrets in tracked files; no passwords, tokens or personal data in logs or error messages; input validated at the boundary; authentication and authorisation changes follow the OWASP rules in `Docs/platform-design.md`.
 - [ ] **Contracts:** API and message changes are additive, or versioned, or flagged as breaking.
