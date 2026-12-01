@@ -166,7 +166,7 @@ edit_body() {
 # the changes and their checks
 x_add_line() { # EB_LINE is Branch: ... or PR: ...: adds it unless the body has one
     local key=branch have
-    [[ "$EB_LINE" == PR:* ]] && key=pr
+    if [[ "$EB_LINE" == PR:* ]]; then key="pr"; fi
     have="$(trailer "$key" <<<"$BODY")"
     if [ -n "$have" ]; then
         [ "$key" = branch ] || [ "$(pr_number_of "$have")" = "$(pr_number_of "${EB_LINE#PR: }")" ] || die "the body already has the line 'PR: $have': refusing to add $EB_LINE"
@@ -362,8 +362,9 @@ cmd_start() {
     jq -e 'any(.labels[]; .name == "needs-spec")' <<<"$ISSUE" >/dev/null &&
         die "#$n is labelled needs-spec: write the spec first (rewrite the body into the ticket template, get it approved, then remove the label)"
     spec_gate "$n"
-    grep -q '^## Acceptance criteria' <<<"$BODY" && grep -qE "#$n-AC[0-9]" <<<"$BODY" ||
+    if ! { grep -q '^## Acceptance criteria' <<<"$BODY" && grep -qE "#$n-AC[0-9]" <<<"$BODY"; }; then
         die "#$n has no acceptance criteria (a '## Acceptance criteria' section with #$n-AC<n> ids): the spec is not written yet"
+    fi
     local fresh=""
     if [ -z "$branch" ]; then
         fresh=1
@@ -532,8 +533,9 @@ cmd_approve() {
     read_issue "$n"
     [ "$STATE" = open ] || die "#$n is $STATE: approve needs an open issue"
     ! jq -e 'any(.labels[]; .name == "needs-spec")' <<<"$ISSUE" >/dev/null || die "#$n is labelled needs-spec: write the spec first"
-    grep -q '^## Goal' <<<"$BODY" && grep -q '^## Acceptance criteria' <<<"$BODY" ||
+    if ! { grep -q '^## Goal' <<<"$BODY" && grep -q '^## Acceptance criteria' <<<"$BODY"; }; then
         die "#$n has none of the ticket template's sections (## Goal, ## Acceptance criteria): there is no spec to approve"
+    fi
     read_comments "$n"
     # an approval that already holds (bookkeeping-only edits since it do not count) is left alone
     if (spec_gate "$n") >/dev/null 2>&1; then
@@ -603,7 +605,7 @@ cmd_file() {
     jq -e 'has("pull_request") | not' <<<"$GH_OUT" >/dev/null || die "#$epic is a pull request, not an epic"
     jq -e 'any(.labels[]; .name == "epic")' <<<"$GH_OUT" >/dev/null || die "#$epic is not labelled epic: the Epic: line must name an epic of this repository"
     [ "$(jq -r .state <<<"$GH_OUT")" = open ] || die "epic #$epic is closed: file the ticket under an open epic"
-    local epic_json="$GH_OUT" idea_label="" create_idea_label=""
+    local idea_label="" create_idea_label=""
     local -a labels=("ticket" "type: $type") extras=()
     if [ ${#wanted[@]} -gt 0 ] || [ -n "$idea" ]; then
         must "list labels" gh api "repos/$repo/labels?per_page=100" --paginate
