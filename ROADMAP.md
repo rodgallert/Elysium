@@ -1,8 +1,10 @@
 # Elysium roadmap
 
-> **Draft.** Phase 0 and the Environments phase are concrete; the Prince design (Phase 1) and the
-> Masquerade phase (Phase 2) are next; every later phase is a provisional outline and gets its tasks
-> at the planning meeting before it starts. The PO decides scope and order; this file records it.
+> **Draft.** Phase 0, the Environments phase and the Prince design (Phase 1, approved) are done or
+> concrete; the Masquerade phase (Phase 2) is next; the phases up to the Prince build (Phase 7) are
+> provisional outlines and get their tasks at the planning meeting before they start. Everything
+> after the Prince build has no number yet and is a to-do list. The PO decides scope and order;
+> this file records it.
 
 The design lives in `Docs/platform-design.md`. This file says what gets built, in which order, and
 when each phase counts as done. Tick a box when its ticket merges into `main`.
@@ -19,16 +21,17 @@ live in that product's backend-for-frontend (BFF), never in a shared service.
 Each release part (a service, or one of the parts a service declares) is released on its own, with
 its own version, tag and GitHub Release (`Docs/workflow.md`, "Releases"). A GitHub milestone is one
 release of one part, named after the part; `docker-compose.prod.yml` lists what's in production.
-Prince's split into parts isn't decided yet (Phase 1, Prince design), so "Prince v0.1" stands for the
-whole service until then.
+Prince's split into parts isn't decided yet, so "Prince v0.1" stands for the whole service until then.
 
 | Milestone | Comes from | What it gives |
 |---|---|---|
 | Masquerade v0.1 | Phase 2 (provisional) | Sign up and sign in once (password, Google or passkey), product activation, sign out everywhere on demand |
 | Keeper v0.1 | Phase 3 (provisional) | One entry point for every API, with token and revocation checks |
-| Prince v0.1 | Phases 0 and 5 (provisional) | Prince's existing APIs and frontends, signing in through Masquerade |
-| Harpy v0.1 | Phase 4 (provisional) | Producer balances and withdrawals on a double-entry ledger |
-| later | 6+ | Haven (files), Vitae (payments), Tithe (billing), a second product |
+| Harpy v0.1 | Phase 4 (provisional) | Producer balances on a double-entry ledger (withdrawals are v0.2) |
+| Vitae v0.1 | Phase 5 (provisional) | Payments over several gateways: Pix and card charges, refunds, payee registration |
+| Haven v0.1 | Phase 6 (provisional) | Files: public images, private files with signed, expiring links |
+| Prince v0.1 | Phases 0 and 7 (provisional) | Prince's existing APIs and frontends, signing in through Masquerade, on the services above |
+| later | unnumbered | Tithe (billing), a second product, and the other items under "After the Prince build" |
 
 ## Phase 0: Workflow and foundations
 
@@ -64,7 +67,7 @@ Prince runs as two isolated stacks, production and development, behind one loopb
 - [ ] CI env-check under busybox (#80)
 - [ ] `mem_limit` at 2x the measured peak (#81)
 
-**Moved out:** `/ready` endpoints and the Prince carry-over list go to Phase 5 (Prince build); token
+**Moved out:** `/ready` endpoints and the Prince carry-over list go to Phase 7 (Prince build); token
 401 across environments, CORS and sign-in isolation go to Phase 2 (Masquerade) as test debt, written as skipped
 cases that name their precondition; the real shared-service reference counting goes to the first
 shared-service compose (its acceptance list is in `Docs/environments-design.md`).
@@ -79,7 +82,7 @@ Prince is designed first, as a small v0.1 design, not a full product specificati
 (`Docs/workflow.md`, "Product-first design"). The design is a document in `Prince/Docs/`.
 
 - [ ] Scope: what Prince v0.1 is and is not, and which data Prince owns (replacing the single shared database in `Prince/CLAUDE.md`)
-- [ ] Main flows: the few user flows that decide what the shared services must offer (sign-in, a producer's content and sales, a withdrawal)
+- [ ] Main flows: the few user flows that decide what the shared services must offer (producer sign-up and sign-in, a producer's product and offer, checkout and payment, buyer activation, refunds and chargebacks, producer payout onboarding); withdrawals are v0.2 (decision 5)
 - [ ] Service list: the shared services Prince v0.1 needs and what it expects from each (rules in `Docs/workflow.md`, "Product-first design")
 
 **Done when:** the PO approves the design and its service list. The phases after this one are
@@ -117,13 +120,26 @@ per app.
 ## Phase 4: Harpy (ledger) (outline, provisional)
 
 Double-entry ledger with holds and idempotent writes; RabbitMQ and Wolverine introduced with the
-first events. Each further service Prince's design lists gets a phase of its own in the same way
-(its design first, checked against Prince's expectations).
+first events. Each service Prince's design lists gets a phase of its own in the same way (its
+design first, checked against Prince's expectations).
 
-## Phase 5: Prince build (outline, provisional)
+## Phase 5: Vitae (payments) (outline, provisional)
 
-Prince's backend-for-frontend signs users in through Masquerade and moves producer balances and
-withdrawals onto Harpy; the frontends use the BFF. The frontends move to Material 3 (Vuetify 4; the
+Nothing but executing payments: attempts, settlements, payee records and raw gateway events; an
+ordered list of gateways per request, capability flags per adapter, Pix and card charges, a card
+session, full refunds, payee registration, a circuit breaker per adapter, and the only daily
+reconciliation per gateway (`Prince/Docs/design.md`, service list).
+
+## Phase 6: Haven (files) (outline, provisional)
+
+Store a file under an opaque reference; upload with a short-lived permission; public files served by
+reference; private files with a signed, expiring download link; type and size limits
+(`Prince/Docs/design.md`, service list).
+
+## Phase 7: Prince build (outline, provisional)
+
+Prince's backend-for-frontend signs users in through Masquerade and moves producer balances onto
+Harpy (withdrawals are v0.2); the frontends use the BFF. The frontends move to Material 3 (Vuetify 4; the
 chosen React library), themed from the shared design tokens, with i18n catalogues and the account
 preferences (theme, language). The BFF holds Prince's own rules. Also from the Phase 0 review: the jobs admin login, Dockerfile layers and `/ready` endpoints.
 
@@ -134,10 +150,18 @@ on. Runtime hardening needs running services, so it is planned after the Prince 
 the running stack: Compose secrets (#92), internal networks (#93, #100) and the first black-box test
 run (#101).
 
-## Later (outline)
+## After the Prince build (unnumbered to-do list)
 
-Haven (files), Vitae (payments), Tithe (billing), TOTP as a second factor, the colour-vision mode, a
-second product.
+Nothing below has a phase number yet; each item gets one when the PO schedules it.
+
+- Prince v0.2, including withdrawals and one-click purchases
+- Tithe (billing)
+- TOTP as a second factor
+- The colour-vision mode
+- A second product
+- The items under "Later" below
+
+## Later (outline)
 
 **No single point of failure** — no one component may take every product down: Redis with replicas and
 automatic failover (writes waiting for a replica), several instances of Keeper and Masquerade, Postgres

@@ -129,7 +129,8 @@ account is reused; activation only asks for what's missing.
 ### 5.2 Activation flow
 
 1. Each product is registered in Accounts as an OIDC client and declares the **profile fields it
-   requires** (Prince sellers: CPF for withdrawals; a property app: phone and address).
+   requires** (Prince sellers: CPF, for invoices and payee registration in v0.1, and checked
+   before withdrawals; a property app: phone and address).
 2. The first time a signed-in person opens a product, Accounts shows an **activation screen**:
    which data the product will receive, plus a form for **only the required fields still missing**.
 3. Accounts records the activation (account, product, date, data the product may see) and the
@@ -147,6 +148,8 @@ account is reused; activation only asks for what's missing.
   without touching the account or other products.
 - **"Verified" means verified:** a CPF passing the checksum is *valid*, not *verified*. Products
   that need real verification (e.g. withdrawals) check the verification status, not just presence.
+  Prince collects the producer's CPF in v0.1 and still checks it before any withdrawal, which stays
+  blocked until verification exists.
 - **Decided — the same user id in every product.** All products are first-party, so a
   per-product id would add complexity without protecting anyone.
 
@@ -413,7 +416,7 @@ Several popular libraries changed licence in 2025, which affects the choice:
 |---|---|
 | Sign up / sign in (planned) | Accounts |
 | `Producer` name/email/password | Accounts (shared personal data) |
-| Producer CPF | Accounts (verification status checked by Prince before withdrawals; nothing verifies CPF in Masquerade v1, so withdrawals stay blocked until it does) |
+| Producer CPF | Accounts (collected in v0.1 for invoices and payee registration; verification status checked by Prince before withdrawals; nothing verifies CPF in Masquerade v1, so withdrawals stay blocked until it does) |
 | Producer profile | Prince backend |
 | Producer balance, `Withdrawal` | Ledger (Prince keeps the withdrawal rules) |
 | Fee schedules | Prince backend, recorded as Ledger entries |
@@ -570,7 +573,14 @@ credentials for databases, Redis and the broker; encrypted personal data; append
   having checked.
 - **No network-location trust in code:** no "internal" route skips authentication, no IP address
   counts as identity; everything is written as production code, as if behind a VPN that's already
-  been breached.
+  been breached. The only exceptions are written here: health checks, and the public routes below.
+- **Written exception for public routes (decision 49 of `Prince/Docs/design.md`):** Keeper holds a
+  per-route **allowlist of public routes**, for callers who have no account yet: the anonymous
+  checkout routes, and the Pix order-status channel (a public Server-Sent Events subscription) and
+  its status fetch (decision 57), each with its own rate limit. **Webhooks** are authenticated by the
+  gateway's request signature, which the receiving service verifies. Only these routes and health
+  checks skip user authentication; the channel's token lifetime and the QR expiry setting
+  belong to Prince's design, which this section only cites.
 - **TLS between every service in production** (databases, Redis and the broker included), with
   services able to present client certificates later.
 - **The edge normalises request paths for every service:** raw characters RFC 3986 doesn't allow in a
