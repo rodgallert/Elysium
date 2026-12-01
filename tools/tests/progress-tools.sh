@@ -524,16 +524,19 @@ test_ac3_3_long_history() {
     # a long history: grep -q on a pipe from git log ends early and git dies of SIGPIPE (141), which pipefail reports
     new_wt feat/149-long
     p init
-    local i
+    local i base
+    base=$(gw rev-parse HEAD)
     {
         for i in $(seq 1 20000); do
-            printf 'commit refs/heads/feat/149-long\ncommitter t <t@example.invalid> %s +0000\ndata 3\nc%s\n' "$((1000000 + i))" "$((i % 10))"
-            [ "$i" -ne 1 ] || printf 'from refs/heads/feat/149-long\n'
+            printf 'commit refs/heads/history\ncommitter t <t@example.invalid> %s +0000\ndata 40\n' "$((1000000 + i))"
+            printf 'history commit number %018d\n' "$i"
+            [ "$i" -ne 1 ] || printf 'from %s\n' "$base"
             printf '\n'
         done
     } >"$work/stream"
-    gw fast-import --quiet --force <"$work/stream" 2>/dev/null
-    gw reset -q --hard feat/149-long
+    check "#149-AC3.3 (fixture) the 20000-commit history is imported" bash -c '"'"$real_git"'" -C "'"$wt"'" fast-import --quiet <"'"$work"'/stream"'
+    gw reset -q --hard history
+    check "#149-AC3.3 (fixture) the branch has at least 20000 commits" bash -c '[ "$("'"$real_git"'" -C "'"$wt"'" rev-list --count HEAD)" -ge 20000 ]'
     wcommit "feat: tip subject"
     p done "at the tip"
     GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" gw commit -q --amend --no-edit --date "2020-01-01T00:00:00Z"
@@ -543,6 +546,22 @@ test_ac3_3_long_history() {
     p check
     p check
     check "#149-AC3.3 repeatedly" rc_is 0
+}
+
+test_ac2_unwritable_gitdir() {
+    new_wt feat/149-nowrite
+    p init
+    cp "$note" "$work/before"
+    local gd
+    gd="$(gw rev-parse --absolute-git-dir)"
+    if [ "$(id -u)" -ne 0 ]; then
+        chmod a-w "$gd"
+        p done "x"
+        chmod u+w "$gd"
+        check "#149-AC2.5 an unwritable git directory is refused up front (exit 1)" rc_is 1
+        check "#149-AC2.5 and says it is not writable" says "not writable"
+        check "#149-AC2.5 and the note is unchanged" eq "$(cat "$note")" "$(cat "$work/before")"
+    fi
 }
 
 test_ac3_decoy_tag() {
@@ -667,7 +686,7 @@ test_lint() {
 }
 
 all_tests=(test_ac1_init test_ac1_1_inputs test_ac1_files test_ac2_done test_ac2_1_inputs test_ac2_2_boundaries test_ac2_3_state test_ac2_4_time \
-    test_ac2_5_concurrency test_ac2_6_partial test_ac3_show test_ac3_check test_ac3_3_rewritten test_ac3_3_long_history test_ac3_decoy_tag test_ac2_leftover_temp test_ac3_running test_ac3_data_not_code test_ac4_docs test_lint)
+    test_ac2_5_concurrency test_ac2_6_partial test_ac3_show test_ac3_check test_ac3_3_rewritten test_ac3_3_long_history test_ac3_decoy_tag test_ac2_unwritable_gitdir test_ac2_leftover_temp test_ac3_running test_ac3_data_not_code test_ac4_docs test_lint)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
     echo "== $fn"
