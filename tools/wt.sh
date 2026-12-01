@@ -4,6 +4,9 @@
 #
 # Usage: tools/wt.sh add [--new] <branch>
 #        tools/wt.sh rm <branch> [--force]
+#        tools/wt.sh review add <pr> <sha>
+#        tools/wt.sh review rm <pr>
+#        tools/wt.sh review prune
 # Exit codes: 0 done or nothing to do, 1 refused or failed (the last line says why), 2 usage (a bad branch name or arguments).
 # Local git only: no network and no gh call (the unpushed check reads the remote-tracking refs present locally; run
 # git fetch first for a current answer). Needs git 2.31 or newer and bash.
@@ -19,6 +22,15 @@
 #                     locked one, the current directory, or anything the path rules below refuse. No worktree: "nothing to
 #                     remove", exit 0.
 #
+# review add <pr> <sha>  a detached checkout of the PR's commit <sha> (a full, lower-case 40-character id reachable from
+#                     refs/pull/<pr>/head after a fetch) at <root>/elysium-review-<pr>-<sha7>, where <root> is
+#                     ${XDG_CACHE_HOME:-$HOME/.cache}/elysium-reviews: always outside the repository, so a PR's own .claude/ and
+#                     CLAUDE.md never become project configuration. Prints the path. The root (mode 700, no symlink in its path,
+#                     owned by you) is checked on every run and never repaired silently. Git runs with hooks, fsmonitor, file
+#                     transports, filters and submodules switched off. A marker file next to the checkout records its time.
+# review rm <pr>      removes every review checkout of that PR and its worktree registrations, uncommitted files included.
+# review prune        removes review checkouts whose marker is older than 7 days, unless a lock is held or the marker's pid is alive.
+#
 # Path rules for rm: it removes only a registered worktree of this repository whose real path (symlinks resolved with
 # cd -P and pwd -P) is inside <repo root>/.claude/worktrees/ and is not the main working copy; it never follows a symlink
 # while deleting. A refusal prints the resolved path and the directory it must be under.
@@ -28,7 +40,7 @@ unset CDPATH
 
 name_of_script=wt.sh
 usage() {
-    echo "Usage: $name_of_script add [--new] <branch> | rm <branch> [--force]" >&2
+    echo "Usage: $name_of_script add [--new] <branch> | rm <branch> [--force] | review add <pr> <sha> | review rm <pr> | review prune" >&2
     exit 2
 }
 # show <text>: the text with anything unprintable replaced, safe for one line of output
@@ -51,57 +63,90 @@ phys() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 [ "$#" -ge 1 ] || usage
 cmd="$1"
 shift
-new=0
-force=0
-branch=""
-npos=0
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --)
-            shift
-            while [ "$#" -gt 0 ]; do
+rmode="" rpr="" rsha=""
+# parse_review <args>: review add <pr> <sha> | review rm <pr> | review prune
+parse_review() {
+    rmode="${1:-}"
+    [ "$#" -ge 1 ] || usage
+    shift
+    case "$rmode" in
+        add) [ "$#" -eq 2 ] || usage ;;
+        rm) [ "$#" -eq 1 ] || usage ;;
+        prune) [ "$#" -eq 0 ] || usage ;;
+        *) usage ;;
+    esac
+    [ "$#" -ge 1 ] || return 0
+    rpr="$1"
+    if ! [[ "$rpr" =~ ^[1-9][0-9]{0,6}$ ]]; then
+        echo "$name_of_script: [$(show "$rpr")] is not a valid PR number (1 to 9999999, no leading zero)" >&2
+        exit 2
+    fi
+    [ "$#" -ge 2 ] || return 0
+    rsha="$2"
+    if ! [[ "$rsha" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "$name_of_script: [$(show "$rsha")] is not a full commit id (40 lower-case hex characters)" >&2
+        exit 2
+    fi
+}
+
+if [ "$cmd" = review ]; then
+    parse_review "$@"
+    branch="review"
+    name="review"
+    [ -z "$rpr" ] || name="review-$rpr"
+else
+    new=0
+    force=0
+    branch=""
+    npos=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    branch="$1"
+                    npos=$((npos + 1))
+                    shift
+                done
+                break
+                ;;
+            --new)
+                [ "$cmd" = add ] || usage
+                new=1
+                ;;
+            --force)
+                [ "$cmd" = rm ] || usage
+                force=1
+                ;;
+            -?*)
+                # a leading dash: an option this command doesn't have, or a branch that could be read as one
+                usage
+                ;;
+            *)
                 branch="$1"
                 npos=$((npos + 1))
-                shift
-            done
-            break
-            ;;
-        --new)
-            [ "$cmd" = add ] || usage
-            new=1
-            ;;
-        --force)
-            [ "$cmd" = rm ] || usage
-            force=1
-            ;;
-        -?*)
-            # a leading dash: an option this command doesn't have, or a branch that could be read as one
-            usage
-            ;;
-        *)
-            branch="$1"
-            npos=$((npos + 1))
-            ;;
+                ;;
+        esac
+        shift
+    done
+    case "$cmd" in
+        add | rm) ;;
+        *) usage ;;
     esac
-    shift
-done
-case "$cmd" in
-    add | rm) ;;
-    *) usage ;;
-esac
-[ "$npos" -eq 1 ] || usage
+    [ "$npos" -eq 1 ] || usage
 
-# valid_branch <name>: letters, digits and . _ / - only, starting with a letter, digit or _, no "..", "//", trailing "/", ".lock"
-# ending, or component starting with "."; git's own rules (check-ref-format) apply on top
-valid_branch() {
-    local b="$1"
-    [ -n "$b" ] || return 1
-    [[ "$b" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || return 1
-    [[ "$b" != *..* && "$b" != *//* && "$b" != */ && "$b" != *.lock && "$b" != */.* ]]
-}
-valid_branch "$branch" || bad_name "$branch" "use letters, digits and . _ / - (no spaces, \"..\", leading dash or dot, trailing slash)"
-git check-ref-format "refs/heads/$branch" 2>/dev/null || bad_name "$branch" "git refuses it (git check-ref-format)"
-name="${branch//\//-}"
+    # valid_branch <name>: letters, digits and . _ / - only, starting with a letter, digit or _, no "..", "//", trailing "/", ".lock"
+    # ending, or component starting with "."; git's own rules (check-ref-format) apply on top
+    valid_branch() {
+        local b="$1"
+        [ -n "$b" ] || return 1
+        [[ "$b" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || return 1
+        [[ "$b" != *..* && "$b" != *//* && "$b" != */ && "$b" != *.lock && "$b" != */.* ]]
+    }
+    valid_branch "$branch" || bad_name "$branch" "use letters, digits and . _ / - (no spaces, \"..\", leading dash or dot, trailing slash)"
+    git check-ref-format "refs/heads/$branch" 2>/dev/null || bad_name "$branch" "git refuses it (git check-ref-format)"
+    name="${branch//\//-}"
+fi
 
 # ---- the repository --------------------------------------------------------------------------------------------------
 
@@ -504,7 +549,266 @@ do_rm() {
     refuse "$shown: git worktree remove failed: $msg"
 }
 
+# ---- review checkouts (#129) -----------------------------------------------------------------------------------------------
+
+# check_review_root <create>: sets RROOT, the review root ${XDG_CACHE_HOME:-$HOME/.cache}/elysium-reviews, after checking it:
+# an absolute path with no symlink in it, outside the repository, a plain directory owned by the caller with mode 0700 (never
+# repaired silently). With create=1 a missing root is made (mode 700); with create=0 a missing root returns 1 (nothing there).
+RROOT=""
+check_review_root() {
+    local base comp acc="" real
+    local -a parts
+    if [ -n "${XDG_CACHE_HOME:-}" ]; then
+        base="$XDG_CACHE_HOME"
+    elif [ -n "${HOME:-}" ]; then
+        base="$HOME/.cache"
+    else
+        refuse "review: HOME is not set, so there is no default cache directory: set XDG_CACHE_HOME to an absolute directory; nothing was changed"
+    fi
+    case "$base" in
+        /*) ;;
+        *) refuse "review: the cache directory [$(show "$base")] is not an absolute path (XDG_CACHE_HOME, or HOME when it is unset, must be absolute); nothing was changed" ;;
+    esac
+    while [ "${#base}" -gt 1 ] && [ "${base%/}" != "$base" ]; do base="${base%/}"; done
+    [ "$base" != / ] || base=""
+    RROOT="$base/elysium-reviews"
+    IFS=/ read -ra parts <<<"$RROOT"
+    for comp in "${parts[@]}"; do
+        case "$comp" in
+            "") continue ;;
+            . | ..) refuse "review: $(show "$RROOT") has a . or .. component; use a plain absolute path (XDG_CACHE_HOME); nothing was changed" ;;
+        esac
+        acc="$acc/$comp"
+        if [ -L "$acc" ]; then
+            refuse "review: $(show "$acc") is a symlink, so the review root $(show "$RROOT") is not used (XDG_CACHE_HOME); nothing was changed"
+        fi
+    done
+    case "$RROOT/" in
+        "$root"/* | "$common"/*) refuse "review: the review root $(show "$RROOT") lies inside the repository $root; review checkouts must be outside it (set XDG_CACHE_HOME); nothing was changed" ;;
+    esac
+    if ! exists "$RROOT"; then
+        [ "$1" -eq 1 ] || return 1
+        mkdir -p -- "$base" || refuse "review: cannot create $(show "$base")"
+        mkdir -m 700 -- "$RROOT" 2>/dev/null || [ -d "$RROOT" ] || refuse "review: cannot create the review root $(show "$RROOT")"
+    fi
+    if [ ! -d "$RROOT" ] || [ -L "$RROOT" ]; then refuse "review: $(show "$RROOT") is not a plain directory; nothing was changed"; fi
+    real=$(phys "$RROOT") || refuse "review: $(show "$RROOT") cannot be resolved"
+    [ "$real" = "$RROOT" ] || refuse "review: $(show "$RROOT") resolves to $(show "$real"), which is not the directory it must be; nothing was changed"
+    if [ -z "$(find "$RROOT" -maxdepth 0 -user "$(id -u)" -perm 0700 2>/dev/null)" ]; then
+        refuse "review: the review root $(show "$RROOT") is not owned by you with mode 0700; it was not changed: fix it by hand (chmod 700) or remove it"
+    fi
+    return 0
+}
+
+# the lock of the whole review root, taken before any per-name lock. It is created exclusively (noclobber) and holds the owner's
+# pid. A failed create followed by a read that finds no file means it was just released: the loop simply tries again (only a
+# long run of such misses is blamed on the directory). A lock whose owner is gone is never taken over.
+rholding=0
+release_review_lock() {
+    [ "$rholding" -eq 1 ] && rm -f -- "$RROOT/review.lock"
+    rholding=0
+    return 0
+}
+take_review_lock() {
+    local i owner empty=0 missing=0 lock="$RROOT/review.lock"
+    for i in $(seq 1 100); do
+        if (
+            set -o noclobber
+            echo "$$" >"$lock"
+        ) 2>/dev/null; then
+            rholding=1
+            return 0
+        fi
+        if ! owner=$(cat "$lock" 2>/dev/null); then
+            if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+                missing=$((missing + 1))
+                [ "$missing" -lt 20 ] || refuse "review: cannot create the lock $lock ($RROOT is not writable?); nothing was changed"
+                continue
+            fi
+            refuse "review: the lock $lock cannot be read; if no wt.sh run is active, remove it (rm $lock) and run again"
+        fi
+        missing=0
+        if [ -z "$owner" ]; then
+            empty=$((empty + 1))
+            [ "$empty" -lt 10 ] || refuse "review: the lock $lock is empty (a run was killed while creating it); if no wt.sh run is active, remove it (rm $lock) and run again"
+        elif ! kill -0 "$owner" 2>/dev/null && [ "$(cat "$lock" 2>/dev/null || true)" = "$owner" ]; then
+            refuse "review: $lock was left by a run that is gone (or that you cannot signal); if no wt.sh run is active, remove it (rm $lock) and run again"
+        else
+            empty=0
+        fi
+        sleep 0.1
+    done
+    refuse "review: another wt.sh run holds $lock"
+}
+
+rdir="" rclaimed=0 rfinished=0
+finish_review() {
+    if [ "$rclaimed" -eq 1 ] && [ "$rfinished" -eq 0 ] && [ -d "$rdir" ] && [ ! -L "$rdir" ] && [ "$(phys "$rdir")" = "$rdir" ]; then
+        if find_by_path "$rdir" 2>/dev/null; then gitr worktree remove --force -- "$rdir" >/dev/null 2>&1; fi
+        [ ! -d "$rdir" ] || rm -rf -- "$rdir"
+        rm -f -- "$rdir.marker"
+    fi
+    release_lock
+    release_review_lock
+}
+
+# review_name_ok <path>: a review checkout name under the root (for this PR when given): elysium-review-<pr>-<sha7>
+review_name_ok() { [[ "${1##*/}" =~ ^elysium-review-([1-9][0-9]{0,6})-[0-9a-f]{7}$ ]]; }
+
+do_review_add() {
+    local msg head now dir="$RROOT/elysium-review-$rpr-${rsha:0:7}"
+    local -a cfg
+    exists "$dir" && refuse "review $rpr: the checkout $dir already exists (review rm $rpr removes it)"
+    msg=$(gitr fetch -q --no-tags --no-recurse-submodules origin "+refs/pull/$rpr/head:refs/elysium-review/pr-$rpr" 2>&1) ||
+        refuse "review $rpr: cannot fetch refs/pull/$rpr/head from origin: $(show "$(printf '%s\n' "$msg" | tail -n 1)"); nothing was created"
+    head=$(gitr rev-parse --verify -q "refs/elysium-review/pr-$rpr^{commit}") || refuse "review $rpr: the fetched head of the PR cannot be read"
+    gitr cat-file -e "$rsha^{commit}" 2>/dev/null || refuse "review $rpr: $rsha is not a commit of PR #$rpr (its head is $head)"
+    gitr merge-base --is-ancestor "$rsha" "$head" 2>/dev/null || refuse "review $rpr: $rsha is not reachable from the head of PR #$rpr ($head)"
+    # the head must not have moved since the fetch
+    now=$(gitr ls-remote origin "refs/pull/$rpr/head" 2>/dev/null | cut -f1 | head -n 1) || now=""
+    [ -n "$now" ] || refuse "review $rpr: cannot read the current head of PR #$rpr from origin; nothing was created"
+    [ "$now" = "$head" ] || refuse "review $rpr: the head of PR #$rpr moved to $now after it was fetched (fetched $head); run again; nothing was created"
+
+    # nothing runs from the checkout or its tree: no hooks, fsmonitor, file transport, smudge/process filters or submodule update
+    cfg=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.file.allow=never -c submodule.recurse=false)
+    local k f
+    while IFS= read -r k; do
+        f="${k#filter.}"
+        f="${f%.*}"
+        cfg+=(-c "filter.$f.smudge=" -c "filter.$f.process=" -c "filter.$f.clean=" -c "filter.$f.required=false")
+    done < <(gitr config --name-only --get-regexp '^filter\..*\.(smudge|process|clean)$' 2>/dev/null)
+
+    rdir="$dir"
+    mkdir -- "$dir" 2>/dev/null || refuse "review $rpr: $dir already exists (another run may be creating it)"
+    rclaimed=1
+    if ! msg=$(GIT_LFS_SKIP_SMUDGE=1 gitr "${cfg[@]}" worktree add --detach -- "$dir" "$rsha" 2>&1); then
+        refuse "review $rpr: git worktree add failed: $(show "$(printf '%s\n' "$msg" | tail -n 1)")"
+    fi
+    printf '%s %s\n' "$(date +%s)" "$PPID" >"$dir.marker" || refuse "review $rpr: cannot write the marker file $dir.marker"
+    rfinished=1
+    printf '%s\n' "$dir"
+    echo "review checkout of PR #$rpr at $rsha" >&2
+    exit 0
+}
+
+# remove_review_checkout <path>: removes one checkout, its registration and its marker; never follows a symlink
+remove_review_checkout() {
+    local p="$1" msg
+    load_worktrees
+    if find_by_path "$p" && [ -d "$p" ]; then
+        msg=$(gitr worktree remove --force -- "$p" 2>&1) || true
+    fi
+    if [ -d "$p" ] && [ ! -L "$p" ] && [ "$(phys "$p")" = "$p" ]; then
+        find "$p" -type d -exec chmod u+rwx {} \; 2>/dev/null
+        rm -rf -- "$p" 2>/dev/null
+    fi
+    load_worktrees
+    if find_by_path "$p"; then
+        [ -e "$p" ] || drop_registration "$p" || true
+    fi
+    rm -f -- "$p.marker"
+    load_worktrees
+    if exists "$p" || find_by_path "$p"; then
+        refuse "review: could not remove $p completely (${msg:+$(show "$(printf '%s\n' "$msg" | tail -n 1)")}): delete it by hand"
+    fi
+    echo "removed: $p"
+}
+
+do_review_rm() {
+    local p e cwd
+    local -a found=()
+    if ! check_review_root 0; then
+        echo "nothing to remove: PR $rpr has no review checkout"
+        exit 0
+    fi
+    take_review_lock
+    take_lock
+    load_worktrees
+    for e in "$RROOT"/elysium-review-"$rpr"-*; do
+        if [[ "${e##*/}" =~ ^elysium-review-$rpr-[0-9a-f]{7}$ ]] && exists "$e"; then found+=("$e"); fi
+    done
+    for p in "${WT_PATH[@]}"; do
+        if [[ "$p" == "$RROOT"/elysium-review-"$rpr"-??????? ]] && [[ "${p##*/}" =~ ^elysium-review-$rpr-[0-9a-f]{7}$ ]]; then
+            [[ " ${found[*]} " == *" $p "* ]] || found+=("$p")
+        fi
+    done
+    if [ "${#found[@]}" -eq 0 ]; then
+        echo "nothing to remove: PR $rpr has no review checkout"
+        exit 0
+    fi
+    cwd=$(pwd -P)
+    for p in "${found[@]}"; do
+        # a path that is, or passes through, a symlink is never ours to delete; the paths are checked again here, not trusted from add
+        if [ -L "$p" ]; then refuse "review $rpr: $p is a symlink, not a checkout; nothing was deleted"; fi
+        if exists "$p"; then
+            [ -d "$p" ] || refuse "review $rpr: $p is not a directory; nothing was deleted"
+            [ "$(phys "$p")" = "$p" ] || refuse "review $rpr: $p resolves to $(show "$(phys "$p")"), which is not a plain directory under $RROOT; nothing was deleted"
+        fi
+        case "$cwd/" in
+            "$p"/*) refuse "review $rpr: $p is the current directory (or contains it); leave it first" ;;
+        esac
+    done
+    for p in "${found[@]}"; do remove_review_checkout "$p"; done
+    exit 0
+}
+
+do_review_prune() {
+    local e pr epoch pid now age removed=0 kept=0 line
+    if ! check_review_root 0; then
+        echo "nothing to prune: there is no review root"
+        exit 0
+    fi
+    take_review_lock
+    load_worktrees
+    now=$(date +%s)
+    for e in "$RROOT"/elysium-review-*; do
+        review_name_ok "$e" || continue
+        pr="${BASH_REMATCH[1]}"
+        if [ -L "$e" ] || [ ! -d "$e" ]; then
+            kept=$((kept + 1))
+            continue
+        fi
+        if ! line=$(cat "$e.marker" 2>/dev/null) || ! [[ "$line" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+            kept=$((kept + 1))
+            continue
+        fi
+        epoch="${BASH_REMATCH[1]}"
+        pid="${BASH_REMATCH[2]}"
+        age=$((now - epoch))
+        if [ "$age" -le 604800 ] || kill -0 "$pid" 2>/dev/null; then
+            kept=$((kept + 1))
+            continue
+        fi
+        lockfile="$common/wt-sh.review-$pr.lock"
+        if ! try_create_lock; then
+            kept=$((kept + 1))
+            continue
+        fi
+        holding=1
+        remove_review_checkout "$e"
+        removed=$((removed + 1))
+        release_lock
+        holding=0
+    done
+    echo "pruned: $removed review checkout(s) removed, $kept kept"
+    exit 0
+}
+
 case "$cmd" in
+    review)
+        trap finish_review EXIT
+        trap 'exit 130' INT TERM
+        case "$rmode" in
+            add)
+                check_review_root 1
+                take_review_lock
+                take_lock
+                do_review_add
+                ;;
+            rm) do_review_rm ;;
+            prune) do_review_prune ;;
+        esac
+        ;;
     add)
         trap finish_add EXIT
         trap 'exit 130' INT TERM

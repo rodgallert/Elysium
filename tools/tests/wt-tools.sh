@@ -75,11 +75,12 @@ wpush() { "$real_git" -C "$wt" push -q origin HEAD; }
 # runw <prefix> <args...>: runs wt.sh with the stubs first in PATH, in $WCWD (default the main copy); output in <prefix>.out,
 # <prefix>.err and <prefix>.rc
 runw() {
-    local prefix="$1"
+    local prefix="$1" homearg=()
     shift
+    [ -n "${W_NO_HOME:-}" ] || homearg=("HOME=${W_HOME:-$work/home}")
     (
         cd "${WCWD:-$repo}" || exit 99
-        env -i PATH="$stubs:$PATH" ${W_NO_HOME:+-u HOME} ${W_NO_HOME:-"HOME=${W_HOME:-$work/home}"} ${W_XDG:+"XDG_CACHE_HOME=$W_XDG"} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$work" \
+        env -i PATH="$stubs:$PATH" "${homearg[@]}" ${W_XDG:+"XDG_CACHE_HOME=$W_XDG"} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$work" \
             GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=tester@example.invalid GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=tester@example.invalid \
             STUB_DIR="$sd" REAL_GIT="$real_git" WT_GIT_FAIL="${WT_GIT_FAIL:-}" WT_RM_FAIL_UNDER="${WT_RM_FAIL_UNDER:-}" \
             ${W_GIT_DIR:+GIT_DIR="$W_GIT_DIR"} ${W_GIT_WORK_TREE:+GIT_WORK_TREE="$W_GIT_WORK_TREE"} bash "$script" "$@" >"$prefix.out" 2>"$prefix.err" </dev/null
@@ -1117,7 +1118,11 @@ test_ac4_docs() {
 
 RW="" PRSHA=""
 # review_env: the default review root of the fixture's temporary HOME
-review_env() { RW="$work/home/.cache/elysium-reviews"; }
+review_env() {
+    RW="$work/home/.cache/elysium-reviews"
+    chmod -R u+rwx "$work/home/.cache" 2>/dev/null
+    rm -rf -- "$work/home/.cache"
+}
 # pr_head <pr> [text]: a commit that exists only on origin, as refs/pull/<pr>/head (the local clone has to fetch it); sets PRSHA
 pr_head() {
     local tree
@@ -1194,10 +1199,12 @@ test_129_ac1_1_inputs() {
         check "#129-AC1.1 sha '$bad' is not a full lower-case 40-character hex: exit 2, nothing created" bash -c '[ '"$rc"' -eq 2 ] && [ ! -e "'"$RW"'" ]'
     done
     w review add 7 0000000000000000000000000000000000000000
-    check "#129-AC1.1 a well-formed SHA that is unknown: exit 1, no checkout" bash -c '[ '"$rc"' -eq 1 ] && [ "$(nwt)" -eq 1 ]'
-    w review add 7 "$head0"
-    check "#129-AC1.1 a SHA that is not in the PR (main's own head): exit 1, no checkout" bash -c '[ '"$rc"' -eq 1 ] && [ "$(nwt)" -eq 1 ]'
-    w review add 8 "$PRSHA"
+    check "#129-AC1.1 a well-formed SHA that is unknown: exit 1, no checkout" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(nwt)"' -eq 1 ]'
+    local mine="$PRSHA"
+    pr_head 9
+    w review add 7 "$PRSHA"
+    check "#129-AC1.1 a SHA that belongs to another PR: exit 1, no checkout" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(nwt)"' -eq 1 ]'
+    w review add 8 "$mine"
     check "#129-AC1.1 a PR number with no refs/pull head: exit 1" rc_is 1
     w review
     check "#129-AC1.1 review with no mode: usage, exit 2" rc_is 2
@@ -1256,7 +1263,7 @@ test_129_ac1_5_concurrency() {
         both_runs
         rcs="$rc"
         check "#129-AC1.5 [$i] two adds of one checkout: one exit 0, the other 0 or 1 ($rcs)" bash -c 'case "'"$rcs"'" in "0 0" | "0 1" | "1 0") true ;; *) false ;; esac'
-        check "#129-AC1.5 [$i] exactly one checkout is registered and complete" bash -c '[ "$(nwt)" -eq 2 ] && [ -f "'"$(rev_dir 7 "$PRSHA")"'/file.txt" ]'
+        check "#129-AC1.5 [$i] exactly one checkout is registered and complete" bash -c '[ '"$(nwt)"' -eq 2 ] && [ -f "'"$(rev_dir 7 "$PRSHA")"'/file.txt" ]'
         check "#129-AC1.5 [$i] both locks are released" no_review_locks
     done
     new_repo
@@ -1284,14 +1291,14 @@ test_129_ac1_6_partial() {
     review_env
     pr_head 7
     WT_GIT_FAIL=network w review add 7 "$PRSHA"
-    check "#129-AC1.6 a failing fetch: exit 1, no checkout directory, no registration" bash -c '[ '"$rc"' -eq 1 ] && [ "$(nwt)" -eq 1 ]'
+    check "#129-AC1.6 a failing fetch: exit 1, no checkout directory, no registration" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(nwt)"' -eq 1 ]'
     check "#129-AC1.6 ... no checkout directory" no_checkouts
     WT_GIT_FAIL=add-partial w review add 7 "$PRSHA"
-    check "#129-AC1.6 a checkout that fails half way leaves no directory and no registration" bash -c '[ '"$rc"' -eq 1 ] && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ "$(nwt)" -eq 1 ]'
+    check "#129-AC1.6 a checkout that fails half way leaves no directory and no registration" bash -c '[ '"$rc"' -eq 1 ] && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ '"$(nwt)"' -eq 1 ]'
     check "#129-AC1.6 ... and no marker" bash -c '! ls "'"$RW"'"/*.marker >/dev/null 2>&1'
     check "#129-AC1.6 ... and no lock" no_review_locks
     WT_GIT_FAIL=pr-head-moved w review add 7 "$PRSHA"
-    check "#129-AC1.6 a PR head that moved after the fetch is refused, naming the new head, nothing left" bash -c '[ '"$rc"' -eq 1 ] && grep -qF 0123456789abcdef0123456789abcdef01234567 <<<"$1" && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ "$(nwt)" -eq 1 ]' _ "$err"
+    check "#129-AC1.6 a PR head that moved after the fetch is refused, naming the new head, nothing left" bash -c '[ '"$rc"' -eq 1 ] && grep -qF 0123456789abcdef0123456789abcdef01234567 <<<"$1" && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ '"$(nwt)"' -eq 1 ]' _ "$err"
     w review add 7 "$PRSHA"
     check "#129-AC1.7 after the failures a plain run works" rc_is 0
 }
@@ -1379,7 +1386,7 @@ test_129_ac2_3_state() {
     plain_wt feat/neighbour
     rm -rf "$d"
     w review rm 7
-    check "#129-AC2.3 a registration whose directory is already gone is cleared (exit 0)" bash -c '[ '"$rc"' -eq 0 ] && ! git_lists "'"$d"'"'
+    check "#129-AC2.3 a registration whose directory is already gone is cleared (exit 0)" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(git_lists "$d" && echo yes || echo no)"' = no ]'
     check "#129-AC2.3 ... only that worktree's admin entry: the neighbour's registration stays" git_lists "$wt"
     check "#129-AC2.3 ... and the marker is gone" test ! -e "$(marker_of "$d")"
 }
@@ -1392,14 +1399,14 @@ test_129_ac2_6_partial() {
     local d
     d=$(rev_dir 7 "$PRSHA")
     WT_GIT_FAIL=remove-keep-dir w review rm 7
-    check "#129-AC2.6 git drops the registration but not the directory: the rest is deleted here, exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d"'" ] && [ "$(nwt)" -eq 1 ]'
+    check "#129-AC2.6 git drops the registration but not the directory: the rest is deleted here, exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d"'" ] && [ '"$(nwt)"' -eq 1 ]'
     new_repo
     review_env
     pr_head 7
     w review add 7 "$PRSHA"
     d=$(rev_dir 7 "$PRSHA")
     WT_GIT_FAIL=remove-after-delete w review rm 7
-    check "#129-AC2.6 git deletes the directory but fails: only that registration is cleared, exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d"'" ] && [ "$(nwt)" -eq 1 ]'
+    check "#129-AC2.6 git deletes the directory but fails: only that registration is cleared, exit 0" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$d"'" ] && [ '"$(nwt)"' -eq 1 ]'
 }
 
 test_129_ac2_8_permissions() {
@@ -1456,7 +1463,7 @@ test_129_ac2_4_prune() {
     w review prune
     check "#129-AC2.4 prune: exit 0" rc_is 0
     check "#129-AC2.4 a checkout whose marker is 8 days old is removed (the directory's own mtime is recent)" test ! -e "$d8"
-    check "#129-AC2.4 ... with its registration and marker" bash -c '! git_lists "'"$d8"'" && [ ! -e "'"$(marker_of "$d8")"'" ]'
+    check "#129-AC2.4 ... with its registration and marker" bash -c '[ '"$(git_lists "$d8" && echo yes || echo no)"' = no ] && [ ! -e "'"$(marker_of "$d8")"'" ]'
     check "#129-AC2.4 a checkout whose marker is 6 days old is kept (the directory's own mtime is 30 days old)" test -d "$d6"
     check "#129-AC2.4 a checkout whose lock is held is never pruned" test -d "$dl"
     check "#129-AC2.4 a checkout whose marker pid is alive is never pruned" test -d "$dp"
