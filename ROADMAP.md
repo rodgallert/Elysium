@@ -1,7 +1,7 @@
 # Elysium roadmap
 
-> **Draft.** Phase 0, the Environments phase and the Prince design (Phase 1, approved) are done or
-> concrete; the Masquerade phase (Phase 2) is next; the phases up to the Prince build (Phase 7) are
+> **Draft.** Phase 0 and the Environments phase are concrete; the Prince design (Phase 1) is
+> approved and waits for its checkpoint; the Masquerade phase (Phase 2) is next; the phases up to the Prince build (Phase 7) are
 > provisional outlines and get their tasks at the planning meeting before they start. Everything
 > after the Prince build has no number yet and is a to-do list. The PO decides scope and order;
 > this file records it.
@@ -86,7 +86,9 @@ Prince is designed first, as a small v0.1 design, not a full product specificati
 - [ ] Service list: the shared services Prince v0.1 needs and what it expects from each (rules in `Docs/workflow.md`, "Product-first design")
 
 **Done when:** the PO approves the design and its service list. The phases after this one are
-provisional until then; the approved list sets their scope and order.
+provisional until then; the approved list sets their scope and order. The design is approved
+(`Prince/Docs/design.md`, #158); these boxes are ticked at the Phase 1 checkpoint (epic #157), once
+its follow-up tickets (#162, #164) have merged.
 
 ## Phase 2: Masquerade (accounts)
 
@@ -115,7 +117,8 @@ production, CORS, sign-in isolation) is written as skipped cases and enabled her
 ## Phase 3: Keeper (outline, provisional)
 
 The YARP gateway with token validation and the revocation check, replacing Prince's nginx; hostnames
-per app.
+per app. Also the per-route allowlist of public routes with their rate limits, and the route type for
+signed payment webhooks (`Docs/platform-design.md`, section 20).
 
 ## Phase 4: Harpy (ledger) (outline, provisional)
 
@@ -124,6 +127,9 @@ first events. Each service Prince's design lists gets a phase of its own in the 
 design first, checked against Prince's expectations).
 
 ## Phase 5: Vitae (payments) (outline, provisional)
+
+Herald's remaining emails (purchase confirmation, refund notice; the basics come with Phase 2) are
+planned in this phase, ahead of the Prince build.
 
 Nothing but executing payments: attempts, settlements, payee records and raw gateway events; an
 ordered list of gateways per request, capability flags per adapter, Pix and card charges, a card
@@ -154,7 +160,7 @@ run (#101).
 
 Nothing below has a phase number yet; each item gets one when the PO schedules it.
 
-- Prince v0.2, including withdrawals and one-click purchases
+- Prince v0.2: what the design's "Out of v0.1" table assigns to it (`Prince/Docs/design.md`, "Moved out of v0.1"); one-click purchases also depend on the reusable-token question from spike #160, so that part is not yet scoped
 - Tithe (billing)
 - TOTP as a second factor
 - The colour-vision mode

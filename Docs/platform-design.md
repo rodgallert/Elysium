@@ -148,8 +148,9 @@ account is reused; activation only asks for what's missing.
   without touching the account or other products.
 - **"Verified" means verified:** a CPF passing the checksum is *valid*, not *verified*. Products
   that need real verification (e.g. withdrawals) check the verification status, not just presence.
-  Prince collects the producer's CPF in v0.1 and still checks it before any withdrawal, which stays
-  blocked until verification exists.
+  Prince requires the producer's CPF in v0.1 (collected and kept by Accounts at activation) and still
+  checks its verification status before any withdrawal, which stays blocked until verification
+  exists.
 - **Decided — the same user id in every product.** All products are first-party, so a
   per-product id would add complexity without protecting anyone.
 
@@ -420,7 +421,7 @@ Several popular libraries changed licence in 2025, which affects the choice:
 | Producer profile | Prince backend |
 | Producer balance, `Withdrawal` | Ledger (Prince keeps the withdrawal rules) |
 | Fee schedules | Prince backend, recorded as Ledger entries |
-| `Product`, `Offer`, `Transaction`, `Buyer` | Prince backend (`Buyer` personal data from Accounts once buyers have accounts) |
+| `Product`, `Offer`, `Transaction`, `Buyer` | Prince backend (in v0.1 every buyer gets an Accounts record at purchase, with name, email and CPF; the CPF passes through the checkout and the BFF in flight and is never stored or logged by Prince; `Buyer` personal data is read from Accounts) |
 | `ProductFile` | Files (Prince keeps the reference) |
 | Jobs admin login (own Identity store) | Accounts, eventually |
 
@@ -573,14 +574,32 @@ credentials for databases, Redis and the broker; encrypted personal data; append
   having checked.
 - **No network-location trust in code:** no "internal" route skips authentication, no IP address
   counts as identity; everything is written as production code, as if behind a VPN that's already
-  been breached. The only exceptions are written here: health checks, and the public routes below.
-- **Written exception for public routes (decision 49 of `Prince/Docs/design.md`):** Keeper holds a
-  per-route **allowlist of public routes**, for callers who have no account yet: the anonymous
-  checkout routes, and the Pix order-status channel (a public Server-Sent Events subscription) and
-  its status fetch (decision 57), each with its own rate limit. **Webhooks** are authenticated by the
-  gateway's request signature, which the receiving service verifies. Only these routes and health
-  checks skip user authentication; the channel's token lifetime and the QR expiry setting
-  belong to Prince's design, which this section only cites.
+  been breached. **This rule has no exception.** A caller's address may key a rate limit, but never
+  identifies or authorises anyone; a gateway's published IP range may be an extra filter on a
+  webhook, never what authenticates it.
+- **Written exception for public routes (decisions 49 and 57 of `Prince/Docs/design.md`).** It
+  exempts a route from needing a *user token* and nothing else; the rule above still holds.
+  - Keeper holds an **explicit allowlist of public routes**, for buyers who have no account until
+    after the purchase has gone through. Each entry is an exact method and path, with no prefixes or
+    wildcards, and its own rate limit; adding one is a written change to this section with its own
+    decision. The design names these routes (it gives no method and path yet, so they are listed by
+    its names, and the exact entries are fixed when Keeper's routes are built): the checkout's stub
+    page and public reads, the checkout submit, the Pix order-status subscription and its status
+    fetch. Each must have its own credential, as below.
+  - The status subscription and the status fetch are "authorised by a short-lived channel token
+    issued at submit, not the order reference", "return status only", and carry "a rate limit and a
+    cap on open connections per token". The channel and its token live at most as long as the Pix QR
+    code (the QR expiry setting, cited from the design, not restated here).
+  - "Behind the allowlist the checkout calls the BFF with its own service token, so no service
+    accepts an unauthenticated call."
+  - The allowlist is not authentication: the service behind a public route still checks the
+    credential that route has (channel token, webhook secret or signature) and validates its input.
+  - **Payment gateway webhooks** are a separate route type at Keeper, not allowlist entries. They are
+    received by Vitae, on "a path and secret per gateway", checked with a "timestamp window", with
+    event ids namespaced by gateway, the event matched to a known attempt, and "the status
+    re-fetched from the gateway" (decision 42); the gateway's request signature (or its shared
+    secret, where a gateway offers no signature) is verified by the receiving service.
+  - Only these routes and health checks skip user authentication.
 - **TLS between every service in production** (databases, Redis and the broker included), with
   services able to present client certificates later.
 - **The edge normalises request paths for every service:** raw characters RFC 3986 doesn't allow in a
