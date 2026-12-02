@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# PreToolUse hook on Bash (issue #169, wired in .claude/settings.json). Reads the hook's JSON on stdin and blocks (exit 2,
-# one line on stderr) a command that
-#   - pushes to main or release/** (by name or refspec), or pushes with no refspec while that branch is checked out;
-#   - force-pushes (--force*, -f, a + refspec);
-#   - merges a pull request (gh pr merge, the merge endpoint of the API, the merge mutations);
-#   - creates or pushes a release tag (<part>-v<x.y.z>), or creates a release.
-# Every other command passes (exit 0). It fails closed: input that is not JSON with a string command, or a missing jq,
-# blocks. The reason names the rule and never repeats the command (it may hold a token).
+# PreToolUse hook on Bash (issue #169, wired in .claude/settings.json): an accident guard, not a parser. It reads the hook's
+# JSON on stdin, scans the words of the command (outside heredoc bodies) and blocks (exit 2, one fixed line on stderr) a
+# command whose words say it would
+#   - push to main or release/** (by name or refspec: heads/main, HEAD:refs/heads/main), force-push (--force*, -f, a +
+#     refspec, any abbreviation of the long options), push everything (--mirror, --all, --tags), push with config given on
+#     the command line, push a refspec built from a variable or a glob, or push with no explicit destination while the guard
+#     cannot tell the branch (a bare push, HEAD or @ after a cd, git -C, --git-dir, or a protected or detached checkout);
+#   - merge a pull request (gh with the word merge), write through gh api to merges, refs, contents or releases (any call
+#     with -X other than GET, -f, -F or --input), send a GraphQL mergeBranch or mergePullRequest, or a GraphQL query read
+#     from a file;
+#   - set a gh alias or a git alias.* setting;
+#   - create a release (gh release create) or create or push a release tag (<part>-v<x.y.z>).
+# Anything else passes (exit 0), including gh api reads. It over-blocks on purpose: a harmless command that happens to hold
+# these words is refused with a clear reason and can be rewritten. It fails closed: input that is not JSON with a string
+# command, a missing jq and a command over 64 KB all block. It never runs or evals the command and never repeats it (it may
+# hold a token).
 #
-# The check reads the command text, not what the shell would run, so it is one layer next to the repository rulesets and
-# the commit-msg hook, not a security boundary (Docs/ai-workflow.md). It errs towards blocking: a quoted word that looks
-# like a blocked command (`echo "; gh pr merge"`) is blocked too. Only bash builtins run per command, so a long command is
-# checked in milliseconds.
+# It guards against an agent's honest mistakes. It is not a security boundary (Docs/ai-workflow.md): a command assembled at
+# run time, a local disableAllHooks setting or a hook that cannot run get past it; GitHub's rulesets are what enforce the rules.
 set -uo pipefail
+export LC_ALL=C
 
 block() { echo "guard-git: $1" >&2; exit 2; }
 
@@ -21,146 +28,155 @@ input="$(cat)"
 cmd="$(jq -er 'if (.tool_input.command | type) == "string" then .tool_input.command else error("no command") end' <<<"$input" 2>/dev/null)" ||
     block "could not read a command from the hook input (not JSON with tool_input.command); blocked"
 cwd="$(jq -r '.cwd // empty | strings' <<<"$input" 2>/dev/null || true)"
+[ "${#cmd}" -le 65536 ] || block "a command longer than 64 KB is blocked without scanning; split it or write the text to a file"
 
-current_branch() { # the branch checked out in the hook's directory (or the one after -C)
-    local dir="${1:-$cwd}"
-    [ -n "$dir" ] && [ -d "$dir" ] || return 0
-    git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || true
-}
+# 1. drop heredoc bodies (their text is data: a review quoting `gh pr merge` is no merge); a here-string (<<<) is no heredoc
+heredoc_re="(^|[^<])<<(-?)[[:space:]]*[\\'\"]?([A-Za-z_][A-Za-z0-9_]*)"
+text="" term="" dash=0
+while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$term" ]; then
+        l="$line"
+        [ "$dash" -eq 1 ] && l="${l#"${l%%[!$'\t']*}"}"
+        [ "$l" = "$term" ] && term=""
+        continue
+    fi
+    text+="$line"$'\n'
+    if [[ "$line" =~ $heredoc_re ]]; then
+        term="${BASH_REMATCH[3]}"
+        [ "${BASH_REMATCH[2]}" = "-" ] && dash=1 || dash=0
+    fi
+done <<<"$cmd"
 
-is_protected() { # main or release/**, by short or full ref name
-    local b="${1#refs/heads/}"
-    [ "$b" = main ] || [[ "$b" == release/* ]]
-}
+# 2. words: join backslash-newline, drop fd redirects, break at every separator, drop quotes and backslashes
+t="${text//\\$'\n'/ }"
+for lit in '2>&1' '1>&2' '>&2' '>&1' '&>'; do t="${t//"$lit"/ }"; done
+for ch in ';' '&' '|' '(' ')' '`'; do t="${t//"$ch"/$'\n'}"; done
+for ch in '<' '>' ',' '{' '}'; do t="${t//"$ch"/ }"; done
+t="${t//\'/}"
+t="${t//\"/}"
+t="${t//\\/}"
+
+is_cmd() { [[ "$1" == "$2" || "$1" == */"$2" ]]; }
 release_tag_re='-v[0-9]+\.[0-9]+\.[0-9]+'
-is_release_tag() { [[ "${1#refs/tags/}" =~ $release_tag_re ]]; }
+prefix_of() { [[ "$2" == "$1"* ]]; } # prefix_of <typed> <full option name>
+# shellcheck disable=SC2053 # the pattern is a glob on purpose
+words_have() { local x; for x in "${w[@]}"; do [[ "$x" == $1 ]] && return 0; done; return 1; } # <glob>: some word of the segment matches
 
-check_push() { # git push arguments
-    local -a args=("$@") positional=()
-    local i=0 a force=0 all=0 skip
-    while [ "$i" -lt "${#args[@]}" ]; do
-        a="${args[$i]}"
-        skip=0
-        case "$a" in
-            --force | --force=* | --force-with-lease | --force-with-lease=* | --force-if-includes) force=1 ;;
-            --all | --mirror | --tags | --follow-tags) all=1 ;;
-            --repo | --push-option | --receive-pack | --exec | -o) skip=1 ;;
-            --*) ;;
-            -?*) [[ "$a" == -*f* ]] && force=1 ;;
-            *) positional+=("$a") ;;
-        esac
-        i=$((i + 1 + skip))
-    done
-    [ "$force" -eq 1 ] && block "force-pushes are blocked"
-    [ "$all" -eq 1 ] && block "pushing every branch or every tag is blocked (it can include main or a release tag)"
-    # positional[0] is the remote, the rest are refspecs
-    local -a refspecs=("${positional[@]:1}")
-    local r src dst
-    if [ "${#refspecs[@]}" -eq 0 ]; then
-        is_protected "$(current_branch "$git_dir")" && block "pushes to main are blocked; open a PR (no branch given, and a protected branch is checked out)"
-        return 0
-    fi
-    for r in "${refspecs[@]}"; do
-        [ "$r" = tag ] && continue
-        [[ "$r" == +* ]] && block "force-pushes are blocked"
-        if [[ "$r" == *:* ]]; then src="${r%%:*}" dst="${r#*:}"; else src="$r" dst="$r"; fi
-        if [ "$dst" = HEAD ]; then dst="$(current_branch "$git_dir")"; fi
-        dst="${dst#refs/heads/}"
-        [ "$dst" = main ] && block "pushes to main are blocked; open a PR"
-        [[ "$dst" == release/* ]] && block "pushes to a release branch are blocked; the repository admin creates and updates them"
-        [[ "$dst" == *\** ]] && block "pushing a wildcard refspec is blocked (it can include main)"
-        if is_release_tag "$src" || is_release_tag "$dst"; then block "creating or pushing a release tag is blocked; CI creates release tags"; fi
-    done
-}
-
-check_git() { # git arguments after the word git
-    local -a args=("$@")
-    local i=0 a sub="" git_dir_arg=""
-    git_dir=""
-    while [ "$i" -lt "${#args[@]}" ]; do
-        a="${args[$i]}"
-        case "$a" in
-            -C) git_dir_arg="${args[$((i + 1))]:-}"; i=$((i + 2)); continue ;;
-            -c | --git-dir | --work-tree | --namespace | --exec-path) i=$((i + 2)); continue ;;
-            -*) i=$((i + 1)); continue ;;
-            *) sub="$a"; i=$((i + 1)); break ;;
-        esac
-    done
-    [ -n "$git_dir_arg" ] && git_dir="$git_dir_arg"
-    [ -n "$git_dir" ] || git_dir="$cwd"
-    local -a rest=("${args[@]:i}")
-    case "$sub" in
-        push) check_push "${rest[@]}" ;;
-        tag)
-            local t del=0 name=""
-            for t in "${rest[@]}"; do
-                case "$t" in
-                    -d | --delete | -l | --list | -v | --verify) del=1 ;;
-                    -*) ;;
-                    *) is_release_tag "$t" && name="$t" ;;
-                esac
-            done
-            [ "$del" -eq 0 ] && [ -n "$name" ] && block "creating a release tag is blocked; CI creates release tags"
-            ;;
-    esac
-    return 0
-}
-
-check_gh() { # gh arguments after the word gh
-    local -a args=("$@") words=()
-    local i=0 a
-    while [ "$i" -lt "${#args[@]}" ]; do
-        a="${args[$i]}"
-        case "$a" in
-            -R | --repo | --hostname) i=$((i + 2)); continue ;;
-            -*) ;;
-            *) words+=("$a") ;;
-        esac
-        i=$((i + 1))
-    done
-    [ "${words[0]:-}" = pr ] && [ "${words[1]:-}" = merge ] && block "merging a pull request is blocked; the PO merges"
-    if [ "${words[0]:-}" = release ] && [ "${words[1]:-}" = create ]; then block "creating a release is blocked; CI creates the release and its tag"; fi
-    if [ "${words[0]:-}" = api ]; then
-        for a in "${args[@]}"; do
-            [[ "$a" =~ pulls?/[0-9]+/merge ]] && block "merging a pull request is blocked; the PO merges"
-            [[ "$a" == *mergePullRequest* || "$a" == *enablePullRequestAutoMerge* ]] && block "merging a pull request is blocked; the PO merges"
-            [[ "$a" =~ git/(refs|tags) ]] && block "creating refs or tags through the API is blocked; CI creates release tags"
-            [[ "$a" =~ /?releases$ ]] && block "creating a release is blocked; CI creates the release and its tag"
-        done
-    fi
-    return 0
-}
-
-check_segment() { # the words of one simple command
-    local -a w=("$@")
-    local first
-    # drop environment assignments, wrappers and their options, redirections, until the command itself
-    while [ "${#w[@]}" -gt 0 ]; do
-        first="${w[0]}"
-        case "$first" in
-            [A-Za-z_]*=* | sudo | env | command | exec | time | nohup | xargs | bash | sh | zsh | eval | then | do | else | '!' | '{' | -* | [0-9]*[\<\>]*)
-                w=("${w[@]:1}") ;;
-            *) break ;;
-        esac
-    done
-    [ "${#w[@]}" -gt 0 ] || return 0
-    case "${w[0]##*/}" in
-        git) check_git "${w[@]:1}" ;;
-        gh) check_gh "${w[@]:1}" ;;
-    esac
-}
-
-# Split into simple commands: every separator becomes a newline, quotes and backslashes go
-norm="${cmd//>&/>}"
-norm="${norm//&>/>}"
-for sep in '&&' '||' ';' '|' '&' '$(' '`' '(' ')'; do norm="${norm//"$sep"/$'\n'}"; done
-norm="${norm//\'/}"
-norm="${norm//\"/}"
-norm="${norm//\\/}"
+# the guard can tell the branch only when nothing in the command can change the directory or the repository
+uncertain=0
 set -f
-while IFS= read -r line; do
+for x in $t; do
+    case "$x" in
+        cd | pushd | popd | -C | -C* | --git-dir* | --work-tree* | GIT_DIR=* | GIT_WORK_TREE=* | *GIT_DIR=* ) uncertain=1 ;;
+    esac
+done
+any_gh=0
+for x in $t; do is_cmd "$x" gh && any_gh=1; done
+if [ "$any_gh" -eq 1 ] && [[ "$t" == *mergeBranch* || "$t" == *mergePullRequest* || "$t" == *enablePullRequestAutoMerge* ]]; then
+    block "a GraphQL merge (mergeBranch, mergePullRequest) is blocked; the PO merges"
+fi
+
+branch_ok() { # the checked-out branch of the hook's directory is a known, unprotected one
+    [ "$uncertain" -eq 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ] || return 1
+    local b
+    b="$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)" || return 1
+    [ -n "$b" ] && [ "$b" != main ] && [[ "$b" != release/* ]]
+}
+
+check_push() { # $1 = index of the word push in w
+    local i x opt n
+    local -a positional=()
+    for x in "${w[@]}"; do
+        case "$x" in -c | GIT_CONFIG* | --config-env*) block "push configuration through -c or GIT_CONFIG is blocked; use plain git push -u origin <branch>" ;; esac
+    done
+    for ((i = $1 + 1; i < ${#w[@]}; i++)); do
+        x="${w[$i]}"
+        case "$x" in
+            +*) block "force-pushes are blocked (a + refspec)" ;;
+            --*)
+                opt="${x%%=*}"
+                if [ "${#opt}" -ge 4 ]; then
+                    prefix_of "$opt" --force && block "force-pushes are blocked"
+                    prefix_of "$opt" --force-with-lease && block "force-pushes are blocked"
+                    prefix_of "$opt" --force-if-includes && block "force-pushes are blocked"
+                    prefix_of "$opt" --mirror && block "pushing a mirror, every branch or every tag is blocked"
+                    prefix_of "$opt" --all && block "pushing a mirror, every branch or every tag is blocked"
+                    prefix_of "$opt" --tags && block "pushing a mirror, every branch or every tag is blocked"
+                    prefix_of "$opt" --follow-tags && block "pushing a mirror, every branch or every tag is blocked"
+                fi
+                ;;
+            -?*) [[ "$x" == *f* ]] && block "force-pushes are blocked" ;;
+            *) positional+=("$x") ;;
+        esac
+    done
+    local implicit=0
+    for ((i = 0; i < ${#positional[@]}; i++)); do
+        x="${positional[$i]}"
+        [ "${#x}" -le 200 ] || block "a push argument is too long to check; blocked"
+        case "$x" in *'$'* | *'*'* | *'?'* | *'['*) block "a push target built from a variable or a pattern cannot be checked; name the branch" ;; esac
+        n="${x##*:}"
+        n="${n#refs/}"
+        n="${n#heads/}"
+        [ "$n" = main ] && block "pushes to main are blocked; open a PR"
+        [[ "$n" == release/* ]] && block "pushes to a release branch are blocked; the repository admin creates and updates them"
+        [[ "$x" =~ $release_tag_re ]] && block "creating or pushing a release tag is blocked; CI creates release tags"
+        if [ "$i" -ge 1 ] && { [ -z "$n" ] || [ "$n" = HEAD ] || [ "$n" = @ ]; }; then implicit=1; fi
+    done
+    if [ "${#positional[@]}" -lt 2 ]; then implicit=1; fi
+    if [ "$implicit" -eq 1 ] && ! branch_ok; then
+        block "a push with no explicit branch is blocked here (the branch cannot be told); use git push -u origin <branch>"
+    fi
+    return 0
+}
+
+check_gh() {
+    local i x v writes=0 touches=0
+    words_have merge && block "merging a pull request is blocked; the PO merges"
+    if words_have release && words_have create; then block "creating a release is blocked; CI creates the release and its tag"; fi
+    if words_have alias && { words_have set || words_have import; }; then block "gh aliases are blocked (a gh alias set could hide a blocked command)"; fi
+    words_have api || return 0
+    for ((i = 0; i < ${#w[@]}; i++)); do
+        x="${w[$i]}"
+        v=""
+        case "$x" in
+            -X | --method) v="${w[$((i + 1))]:-}"; [ "${v^^}" = GET ] || writes=1 ;;
+            --method=*) v="${x#--method=}"; [ "${v^^}" = GET ] || writes=1 ;;
+            -X?*) v="${x#-X}"; [ "${v^^}" = GET ] || writes=1 ;;
+            -[fF]* | --field* | --raw-field* | --input*) writes=1 ;;
+        esac
+        [[ "$x" =~ (^|/)(merges?|refs|contents|releases)(/|$)|git/tags ]] && touches=1
+        if [ "$x" = graphql ]; then
+            for v in "${w[@]}"; do [[ "$v" == *=@* || "$v" == --input* ]] && block "a GraphQL query read from a file or stdin cannot be checked; blocked"; done
+        fi
+    done
+    if [ "$writes" -eq 1 ] && [ "$touches" -eq 1 ]; then block "gh api calls that write merges, refs, contents or releases are blocked"; fi
+    return 0
+}
+
+check_segment() {
+    local -a w=("$@")
+    local i has_git=0 has_gh=0 push=-1 tag=-1 x
+    for ((i = 0; i < ${#w[@]}; i++)); do
+        x="${w[$i]}"
+        is_cmd "$x" git && has_git=1
+        is_cmd "$x" gh && has_gh=1
+        [ "$x" = push ] && [ "$push" -lt 0 ] && push=$i
+        [ "$x" = tag ] && [ "$tag" -lt 0 ] && tag=$i
+    done
+    if [ "$has_git" -eq 1 ]; then
+        words_have 'alias.*' && block "git aliases are blocked (an alias could hide a push)"
+        [ "$push" -ge 0 ] && check_push "$push"
+        if [ "$tag" -ge 0 ] && [ "$push" -lt 0 ] && ! words_have -d && ! words_have --delete && ! words_have -l && ! words_have --list && ! words_have -v && ! words_have --verify; then
+            for x in "${w[@]:tag}"; do [[ "$x" =~ $release_tag_re ]] && block "creating a release tag is blocked; CI creates release tags"; done
+        fi
+    fi
+    [ "$has_gh" -eq 1 ] && check_gh
+    return 0
+}
+
+while IFS= read -r seg; do
     # shellcheck disable=SC2206 # word splitting is the point (globbing is off)
-    words=($line)
+    words=($seg)
     [ "${#words[@]}" -gt 0 ] && check_segment "${words[@]}"
-done <<<"$norm"
+done <<<"$t"
 exit 0
