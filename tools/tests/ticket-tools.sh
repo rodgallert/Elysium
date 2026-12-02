@@ -645,7 +645,7 @@ test_ac4_done() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     t 'done' 20
     check "#70-AC4 done: board Done, issue closed, comment Done in #9. once" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(board_of 20)"'" = Done ] && [ "'"$(state_of 20)"'" = closed ] && [ '"$(writes comment)"' -eq 1 ] && grep -qF "Done in #9." <<<"$1"' _ "$(comments_of 20)"
     t 'done' 20
@@ -655,7 +655,7 @@ test_ac4_done() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     jq -c '.state = "closed"' "$STUB_DIR/issue/20.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/20.json"
     t 'done' 20
     check "#70-AC4 done when the merge already closed the issue: no close call, comment still posted once" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes close)"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && [ "'"$(board_of 20)"'" = Done ]'
@@ -663,7 +663,7 @@ test_ac4_done() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":false,"state":"open"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9 false
     t 'done' 20
     check "#70-AC4.3 done on an open issue with no merged PR: exit 1, nothing written" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
 
@@ -675,7 +675,7 @@ test_ac4_done() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     env -i PATH="$stubs:$PATH" HOME="$work/home" TICKET_TOOLS_TEST=1 STUB_DIR="$STUB_DIR" TICKET_SLEEP="$work/sleep" TICKET_TIMEOUT=5 \
         TICKET_LOCK_DIR="$STUB_DIR/locks" bash "$script" 'done' 20 >"$work/o3" 2>"$work/e3" </dev/null &
     local p1=$!
@@ -688,7 +688,7 @@ test_ac4_done() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     fault '*item-edit*' 99 502
     t 'done' 20
     check "#70-AC4.6 board fails for good: exit 1 naming the board step" bash -c '[ '"$rc"' -eq 1 ] && grep -qi board <<<"$1"' _ "$err"
@@ -699,7 +699,7 @@ test_ac4_done() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     fault '*-X POST*comments*' 1 502 after
     t 'done' 20
     check "#70-AC4.6 the comment posted but the answer was lost: no second comment" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ]'
@@ -909,7 +909,7 @@ test_trusted_comments() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     put_comment 20 7100 $'<!-- ticket.sh:done -->' stranger
     t 'done' 20
     check "#70-AC4.6 a stranger's marker comment is ignored: done runs (board, close, its own comment)" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(board_of 20)"'" = Done ] && [ '"$(writes comment)"' -eq 1 ] && ! grep -q "^already" <<<"$1"' _ "$out"
@@ -917,7 +917,7 @@ test_trusted_comments() {
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/9.json"
+    closes 20 9
     put_comment 20 7100 'see <!-- ticket.sh:done --> in the middle of a line'
     t 'done' 20
     check "#70-AC4.6 a marker inside a longer line does not count (whole-line match): done runs" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ]'
@@ -1117,6 +1117,12 @@ test_111_ac1() {
 
 # ---- #111-AC3: done for a PR that closed the issue, ready comment, branch names ----------------------------------------
 
+# closes <issue> <pr> [merged] [base]: PR <pr> closes the issue (the closing references the script reads)
+closes() {
+    mkdir -p "$STUB_DIR/closers"
+    put_closers "$1" "[$(closer "$2" "${3:-true}" "${4:-main}" false)]"
+}
+set_board() { mkdir -p "$STUB_DIR/board"; echo "$2" >"$STUB_DIR/board/$1"; }
 put_closers() { echo "$2" >"$STUB_DIR/closers/$1.json"; }
 closer() { # <number> <merged> <base> <cross>
     printf '{"number":%s,"merged":%s,"baseRefName":"%s","isCrossRepository":%s,"repository":{"nameWithOwner":"rodgallert/Elysium"}}' "$1" "$2" "$3" "$4"
@@ -1166,7 +1172,6 @@ test_111_ac3_done() {
     mkdir -p "$STUB_DIR/closers"
     started_issue 36
     put_closers 36 "[$(closer 98 true main false)]"
-    echo '{"merged":true,"state":"closed"}' >"$STUB_DIR/pr/98.json"
     fault '*item-edit*' 99 502
     t 'done' 36
     check "#111-AC3.6 the board move fails after the PR: line was added: exit 1" bash -c '[ '"$rc"' -eq 1 ] && [ "$(grep -c "^PR: " <<<"$1")" -eq 1 ]' _ "$(body_of 36)"
@@ -1177,45 +1182,104 @@ test_111_ac3_done() {
     check "#111-AC3.3 done on an issue that is already Done is a no-op that exits 0" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && [ '"$(writes body)"' -eq 1 ]'
 }
 
+test_111_ac3_done_pr_line() {
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    closes 20 9 true release/x-1.0
+    t 'done' 20
+    check "#111-AC3.8 a PR: line pointing at a PR merged into a release branch is refused, nothing written" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "#9" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    closes 20 10
+    t 'done' 20
+    check "#111-AC3.8 a PR: line pointing at a PR that does not close the issue is refused, nothing written" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    mkdir -p "$STUB_DIR/closers"
+    put_closers 20 "[$(closer 9 true main true)]"
+    t 'done' 20
+    check "#111-AC3.8 a PR: line pointing at a PR from another repository is refused" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    closes 20 9
+    t 'done' 20
+    check "#111-AC3.8 a PR: line pointing at a merged PR into main that closes the issue is done" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(board_of 20)"'" = Done ] && grep -q "#9" <<<"$1"' _ "$out"
+}
+
 test_111_ac3_ready() {
     new_world
     started_issue 20
     t review 20 9
     t ready 20
     check "#111-AC3 ready posts a comment: Ready to merge: #9." bash -c '[ '"$rc"' -eq 0 ] && grep -qF "Ready to merge: #9." <<<"$1" && [ "'"$(board_of 20)"'" = "Ready to Merge" ]' _ "$(comments_of 20)"
+    check "#111-AC3.3 the board Status was read through the GraphQL projectItems field" grep -q "projectItems" "$STUB_DIR/query.txt"
     t ready 20
-    check "#111-AC3.7 ready twice posts one ready comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "Ready to merge: #9." <<<"$1")" -eq 1 ]' _ "$(comments_of 20)"
+    check "#111-AC3.7 ready twice posts one ready comment, the second run changes nothing" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "Ready to merge: #9." <<<"$1")" -eq 1 ] && [ '"$(writes board)"' -eq 2 ]' _ "$(comments_of 20)"
+
+    local st
+    for st in Backlog Ready "In progress" none; do
+        new_world
+        started_issue 20
+        put_issue_body_append 20 "PR: #9"
+        [ "$st" = none ] || set_board 20 "$st"
+        t ready 20
+        check "#111-AC3.3 ready on an issue whose board Status is '$st' is refused, nothing written" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "In review" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
+    done
+
+    # a Status in another project does not count; only the Elysium board's
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    echo "In review" >"$STUB_DIR/board-other-20"
+    t ready 20
+    check "#111-AC3.8 an In review Status of another project is ignored: refused" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
 
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
+    set_board 20 "In review"
+    fault '*graphql*' 99 502
     t ready 20
-    check "#111-AC3.3 ready on an issue that is not In review (no review step) is refused, nothing written" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
-
-    new_world
-    started_issue 20
-    put_issue_body_append 20 "PR: #9"
-    put_comment 20 7002 $'In review: #9.\n\n<!-- ticket.sh:review:9 -->' someone-else
-    t ready 20
-    check "#111-AC3.8 a review comment by another account does not count" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    check "#111-AC3.6 the Status read failing: refused naming the step, nothing written" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
 }
 
-slug_case() { # <title after the type prefix> <expected branch>
+slug_case() { # <title after the type prefix> <expected branch> [epic title]
     new_world
     spec_issue 20
     jq -c --arg t "feat(x): $1" '.title = $t' "$STUB_DIR/issue/20.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/20.json"
     t start 20
-    check "#111-AC3 branch for '$1' is $2 (at most 40 characters after the type)" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "$1" "'"$STUB_DIR"'/branches" && [ "$(( ${#1} - 5 ))" -le 40 ]' _ "$2"
+    check "#111-AC3 branch for '$1' is $2 (${#2} characters, at most 40 in all)" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "$1" "'"$STUB_DIR"'/branches" && [ "${#1}" -le 40 ]' _ "$2"
 }
 
 test_111_ac3_branches() {
-    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-ddddddddd
-    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc dddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-dddddddddd
-    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddddddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc
+    # the whole name counts: "feat/" is 5 characters, so the slug has 35
+    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc dddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-dddd
+    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc ddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-ddddd
+    slug_case "aaaaaaaaa bbbbbbbbb ccccccccc dddddd" feat/aaaaaaaaa-bbbbbbbbb-ccccccccc
     slug_case "abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij" feat/abcdefghij-abcdefghij-abcdefghij
-    slug_case "$(printf 'x%.0s' $(seq 1 60))" "feat/$(printf 'x%.0s' $(seq 1 40))"
-    slug_case "produção de relatórios mensais para a diretoria" feat/produ-o-de-relat-rios-mensais-para-a
+    slug_case "$(printf 'x%.0s' $(seq 1 60))" "feat/$(printf 'x%.0s' $(seq 1 35))"
+    slug_case "produção de relatórios mensais para a diretoria" feat/produ-o-de-relat-rios-mensais-para
     slug_case "!!! ???" feat/issue-20
+
+    # a roadmap task: the p<n>- prefix counts too
+    new_world
+    put_issue 63 $'Epic: #1\n' epic open 2026-01-01T00:00:00Z "Phase 3: Accounts"
+    spec_issue 21
+    jq -c '.body |= sub("Epic: #62"; "Epic: #63") | .title = "feat(x): aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd"' "$STUB_DIR/issue/21.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/21.json"
+    t start 21
+    check "#111-AC3.2 with the p3- prefix the whole name is still at most 40 characters" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "feat/p3-aaaaaaaaa-bbbbbbbbb-ccccccccc" "'"$STUB_DIR"'/branches"'
+
+    # a collision suffix keeps the name at 40 or under: the slug is cut again to make room
+    new_world
+    spec_issue 20
+    jq -c '.title = "feat(x): aaaaaaaaa bbbbbbbbb ccccccccc ddddd"' "$STUB_DIR/issue/20.json" >"$STUB_DIR/i.tmp" && mv "$STUB_DIR/i.tmp" "$STUB_DIR/issue/20.json"
+    echo feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-ddddd >>"$STUB_DIR/branches"
+    t start 20
+    check "#111-AC3.2 a -2 suffix on a 40-character name: the name is cut to fit, 40 or fewer" bash -c '[ '"$rc"' -eq 0 ] && grep -qx "feat/aaaaaaaaa-bbbbbbbbb-ccccccccc-2" "'"$STUB_DIR"'/branches"'
 
     new_world
     spec_issue 20
@@ -1415,6 +1479,24 @@ Estimate: 3 points}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --a
     check "#111-AC6 approve without a number is a usage error (exit 2)" rc_is 2
 }
 
+test_111_repo_env() {
+    new_world
+    file_body
+    XENV=(ELYSIUM_REPO=rodgallert/elysium-sandbox)
+    t file --title "feat(tools): a thing" --type feat --epic 62 --body-file "$work/body.md"
+    check "#111-AC1.9 ELYSIUM_REPO names the repository every call uses" bash -c '[ '"$rc"' -eq 0 ] && grep -q "repos/rodgallert/elysium-sandbox/issues" "'"$STUB_DIR"'/calls.log" && ! grep -q "repos/rodgallert/Elysium/" "'"$STUB_DIR"'/calls.log"'
+    for bad in "nonsense" "a/b/c" "rodgallert/Elysium; id" "../x/y" ""; do
+        new_world
+        XENV=("ELYSIUM_REPO=$bad")
+        t start 20
+        if [ -z "$bad" ]; then continue; fi
+        check "#111-AC1.9 an ELYSIUM_REPO of '$bad' is refused before any gh call (exit 1)" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(calls)"' -eq 0 ]'
+    done
+    new_world
+    t start 20
+    check "#111-AC1.9 by default the repository is rodgallert/Elysium" bash -c 'grep -q "repos/rodgallert/Elysium/issues/20" "'"$STUB_DIR"'/calls.log"'
+}
+
 # ---- #111: the skill and the docs ------------------------------------------------------------------------------------------
 
 test_111_docs() {
@@ -1433,7 +1515,7 @@ for fn in test_ac1 test_ac1_1_inputs test_ac1_2_boundaries test_ac1_6_account te
     test_ac3_9_query test_ac4_review test_ac4_ready test_ac4_done test_ac4_file test_ac5_retries test_ac5_4_timeout \
     test_real_history test_trusted_comments test_linked_branch test_file_guards test_rate_limit_waits \
     test_ac5_5_isolation test_ac5_6_nth_call test_ac5_9_jq test_ac6_docs test_111_ac1 test_111_ac3_done \
-    test_111_ac3_ready test_111_ac3_branches test_111_ac4 test_111_ac5 test_111_ac6 test_111_docs test_lint; do
+    test_111_ac3_done_pr_line test_111_ac3_ready test_111_ac3_branches test_111_ac4 test_111_ac5 test_111_ac6 test_111_repo_env test_111_docs test_lint; do
     echo "== $fn"
     filter_run "$fn"
 done
