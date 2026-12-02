@@ -156,6 +156,8 @@ test_ac1_fixture() {
 
 # a literal that exactly one case of the suite names, the number of its ran case(s), per suite
 suite_cases=(
+    "agent-files|#169-AC1.2 exactly five tracked files under .claude/agents|1"
+    "guard-hook|#169-AC3.2 main-fix is not main|1"
     "check-compose-images|an uppercase name fails|1"
     "ci-tools|ci-gate.sh knows every job of build.yml|1"
     "env-check|Silo user of 2 characters|1"
@@ -319,7 +321,7 @@ test_ac2_every_suite_is_classified() {
 
 test_ac2_round2() {
     local start
-    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(check-compose-images ci-tools env-check file-storage-entrypoint pr-tools progress-tools repo-settings test-runner text-lib ticket-tools wt-tools)"
+    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pr-tools progress-tools repo-settings test-runner text-lib ticket-tools wt-tools)"
     check "#126-AC2.5 alone= is pinned" file_has_f_line "$runner" "alone=(edge)"
     check "#126-AC2 manual= is pinned" file_has_f_line "$runner" "manual=(compose-smoke proxy-resolve release-tools)"
     dir pass

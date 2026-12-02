@@ -5,3 +5,4 @@ NOTES.local.md
 # per-worktree progress notes, read first when resuming work
 .progress.md
 .progress.md.*
+tools/tests/.private-names

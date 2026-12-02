@@ -31,7 +31,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/filter.sh
 source "$here/lib/filter.sh"
 
-parallel=(check-compose-images ci-tools env-check file-storage-entrypoint pr-tools progress-tools repo-settings test-runner text-lib ticket-tools wt-tools)
+parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pr-tools progress-tools repo-settings test-runner text-lib ticket-tools wt-tools)
 alone=(edge)
 manual=(compose-smoke proxy-resolve release-tools)
 
