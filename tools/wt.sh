@@ -683,7 +683,7 @@ review_name_ok() { [[ "${1##*/}" =~ ^elysium-review-([1-9][0-9]{0,6})-[0-9a-f]{7
 do_review_add() {
     local msg head dir="$RROOT/elysium-review-$rpr-${rsha:0:7}$rsuffix"
     local -a cfg
-    exists "$dir" && refuse "review $rpr: the checkout $dir already exists (review rm $rpr removes it)"
+    exists "$dir" && refuse "review $rpr: the checkout $dir already exists (review rm $rpr${rsuffix:+ --as $rlabel} removes it${rsuffix:+, and only it})"
     msg=$(gitr fetch -q --no-tags --no-recurse-submodules origin "+refs/pull/$rpr/head:refs/elysium-review/pr-$rpr" 2>&1) ||
         refuse "review $rpr: cannot fetch refs/pull/$rpr/head from origin: $(show "$(printf '%s\n' "$msg" | tail -n 1)"); nothing was created"
     head=$(gitr rev-parse --verify -q "refs/elysium-review/pr-$rpr^{commit}") || refuse "review $rpr: the fetched head of the PR cannot be read"
