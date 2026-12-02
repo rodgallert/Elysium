@@ -1565,6 +1565,9 @@ test_129_labels() {
     check "#129-AC1.2 ... and so is the same PR and SHA with no label" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$dn"'" ]'
     w review add 7 "$sha" --as code
     check "#129-AC1.2 the same PR, SHA and label again is refused, naming the checkout" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "'"$dc"'" <<<"$1"' _ "$err"
+    check "#129-AC1.2 ... and the hint removes only that label's checkout: review rm 7 --as code" grep -qF "review rm 7 --as code" <<<"$err"
+    w review add 7 "$sha"
+    check "#129-AC1.2 ... without a label the hint is plain review rm 7" bash -c 'grep -qF "review rm 7 removes" <<<"$1" && ! grep -qF -- "--as" <<<"$1"' _ "$err"
     local bad
     for bad in Code code1 "" toolonglabelname123 -x "a b" "c/d"; do
         w review add 7 "$sha" --as "$bad"
