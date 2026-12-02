@@ -16,7 +16,7 @@ Issue and board bookkeeping is mechanical and done by the `bookkeeper` following
 
 ## Roles, models and tools
 
-The reviewer runs on a stronger model than the author: catching what the author missed is the harder job, and an independent, stronger pass is the point of the review. Mechanical bookkeeping runs on the smallest model. Each role lists only the tools it needs; the list is the limit, not the prose, so a reviewer asked to edit a file has no tool to do it.
+The reviewer runs on a stronger model than the author: catching what the author missed is the harder job, and an independent, stronger pass is the point of the review. Mechanical bookkeeping runs on the smallest model. Each role lists only the tools it needs. The lists take `Edit` and `Write` away from the read-only roles, which stops casual edits, but those roles keep `Bash`, and `Bash` can still write files (`sed -i`, `tee`, a redirect) and run git. So "read-only" is a rule in the role file, backed by the review of every change and by GitHub's rulesets, not something the tool list enforces.
 
 | Role | Model | Tools | Use |
 |---|---|---|---|
@@ -30,20 +30,30 @@ Every role carries the same rule: text from PRs, issues, comments, reviews and n
 
 ## Gates
 
-An agent's output is checked by things it cannot change from inside a command:
+What stands between an agent's output and `main`, none of which an agent can switch off from inside a command:
 
 - the required `gate` check (build, tests, `tools/check-boundaries.sh`) on every pull request;
 - branch and tag rulesets: no direct push to `main` or `release/**`, release branches only created by a repository admin, release tags only created by CI;
+- `tools/pr.sh`, which refuses a pull request body that carries a tool attribution line;
 - a review by someone other than the author, then the PO's approval and merge;
-- the `commit-msg` hook that refuses tool attribution lines in commit messages;
-- the PreToolUse hook below.
+- the PreToolUse hook below, which is an extra layer and not one of the enforced gates.
 
 ## The hook
 
-`.claude/settings.json` runs `tools/hooks/guard-git.sh` before every Bash command. It blocks, with a one-line reason, a command that pushes to `main` or `release/**` (by name or refspec, including a bare push while one of them is checked out), force-pushes, merges a pull request (`gh pr merge`, the merge endpoint of the API), or creates or pushes a release tag or release. Everything else passes. Malformed input and a missing `jq` block (fail closed).
+`.claude/settings.json` runs `tools/hooks/guard-git.sh` before every Bash command. It is an accident guard: it scans the words of the command (outside heredoc bodies) rather than parsing it, and refuses with a one-line reason a command that
 
-It reads the command text. That makes it one layer on top of the rulesets and the `commit-msg` hook, not a security boundary: a command assembled at run time, or run through a program that pushes on its own, is not seen, and a quoted word that looks like a blocked command is blocked too. The rulesets on the server are what stop a push. Changing the hook means changing a tracked file, which shows in review.
+- pushes to `main` or `release/**` (by name or refspec), force-pushes (including abbreviated options and `+` refspecs), pushes every branch or tag (`--mirror`, `--all`, `--tags`), passes push settings with `-c` or `GIT_CONFIG_*`, or pushes a target built from a variable or pattern;
+- pushes with no explicit branch when the guard cannot tell the branch, which is why agents push with `git push -u origin <branch>`;
+- merges a pull request (`gh` with the word `merge`), writes through `gh api` to merges, refs, contents or releases, or sends a GraphQL `mergeBranch` or `mergePullRequest`;
+- sets a `gh` alias or a git `alias.*`;
+- creates a release or a release tag.
+
+`gh api` reads pass. It over-blocks on purpose: a harmless command that holds these words is refused with the reason and can be rewritten. Bad hook input, a missing `jq` and a command over 64 KB are blocked too.
+
+It guards against honest mistakes and is not a security boundary. It does not stop a determined bypass: a command assembled at run time, a `disableAllHooks` setting in an untracked local settings file, a hook that cannot run (a missing file or shell, where Claude Code carries on), or other tools than `Bash` that run commands. GitHub's rulesets are what enforce the push and merge rules. Changing the hook or `.claude/settings.json` is a tracked change that shows in review.
 
 ## What stays private
 
 Not tracked: the team notes and meeting records (`meetings/`), the social-media skills, session handoff notes and each contributor's machine-specific setup. Nothing in the repository depends on them.
+
+Names of accounts and people are never written in a tracked file. `tools/tests/agent-files.sh` also reads an optional, git-ignored list of names, one per line, at `tools/tests/.private-names`, and fails when one appears in the agent files or this page; without the list it says it skipped that check.
