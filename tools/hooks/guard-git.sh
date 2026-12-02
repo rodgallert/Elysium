@@ -90,14 +90,23 @@ if [ "$any_gh" -eq 1 ] && [[ "$t" == *mergeBranch* || "$t" == *mergePullRequest*
     block "a GraphQL merge (mergeBranch, mergePullRequest) is blocked; the PO merges"
 fi
 
+branch_ok_result="" # "", then 0 or 1 once looked up: git runs at most once per command
 branch_ok() { # the checked-out branch of the hook's directory is a known, unprotected one
-    [ "$uncertain" -eq 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ] || return 1
-    local b
-    b="$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)" || return 1
-    [ -n "$b" ] && [ "$b" != main ] && [[ "$b" != release/* ]]
+    if [ -z "$branch_ok_result" ]; then
+        branch_ok_result=1
+        if [ "$uncertain" -eq 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ]; then
+            local b
+            b="$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null)" || b=""
+            if [ -n "$b" ] && [ "$b" != main ] && [[ "$b" != release/* ]]; then branch_ok_result=0; fi
+        fi
+    fi
+    [ "$branch_ok_result" -eq 0 ]
 }
+push_count=0
 
 check_push() { # $1 = index of the word push in w
+    push_count=$((push_count + 1))
+    [ "$push_count" -le 20 ] || block "too many pushes in one command; push one branch at a time"
     local i x opt n
     local -a positional=()
     for x in "${w[@]}"; do
