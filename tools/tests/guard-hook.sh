@@ -286,6 +286,13 @@ gen_numbered() { for ((n = 0; n < $1; n++)); do echo "a <<E$n"; done; echo "git 
 gen_words() { echo "echo $(head -c "$1" /dev/zero | tr '\0' 'a'); git push origin main"; }
 gen_lines() { for ((n = 0; n < $1; n++)); do echo "echo line $n"; done; echo "git push origin main"; }
 gen_body() { echo "cat > /tmp/x/f <<'EOF'"; for ((n = 0; n < $1; n++)); do echo "gh pr merge $n"; done; echo EOF; }
+gen_pushes() { for ((n = 0; n < $1; n++)); do printf '%s;' "$2"; done; echo " git push origin main"; }
+timed "#169-AC3.4 10 KB of bare git push segments, under 1 s" 1000 2 "$(gen_pushes 1100 'git push')"
+timed "#169-AC3.4 10 KB of git push origin HEAD segments, under 1 s" 1000 2 "$(gen_pushes 600 'git push origin HEAD')"
+timed "#169-AC3.4 64 KB of bare git push segments" 10000 2 "$(gen_pushes 7000 'git push')"
+timed "#169-AC3.4 64 KB of git push origin HEAD segments" 10000 2 "$(gen_pushes 3000 'git push origin HEAD')"
+check "#169-AC3.1 more than 20 pushes in one command are blocked with a reason" bash -c 'out=$(jq -n --arg c "$(for i in $(seq 1 21); do printf "git push -u origin feat/x;"; done)" "{tool_input:{command:\$c}}" | "$1" 2>&1); [ $? -eq 2 ] && grep -q "too many pushes" <<<"$out"' _ "$hook"
+passes "#169-AC3.1 20 pushes of a named branch in one command pass" "$(for i in $(seq 1 20); do printf 'git push -u origin feat/x;'; done)"
 timed "#169-AC3.4 10 KB of repeated graphql words, under 1 s" 1000 0 "$(gen_graphql 10000)"
 timed "#169-AC3.4 10 KB of unterminated << lines, under 1 s" 1000 2 "$(gen_heredocs 1300; echo 'git push origin main')"
 timed "#169-AC3.4 10 KB of numbered << lines then a push, under 1 s" 1000 2 "$(gen_numbered 700)"
