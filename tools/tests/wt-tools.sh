@@ -1548,17 +1548,76 @@ test_129_ac1_5_lock_order() {
     check "#129-AC1.5 ... releasing both locks" no_review_locks
 }
 
+test_129_labels() {
+    new_repo
+    review_env
+    pr_head 7
+    local sha="$PRSHA" dn dc ds
+    dn=$(rev_dir 7 "$sha")
+    dc="$dn-code"
+    ds="$dn-security"
+    w review add 7 "$sha" --as code
+    check "#129-AC1 add --as code: the path is elysium-review-<pr>-<sha7>-code, detached at the commit" bash -c '[ '"$rc"' -eq 0 ] && [ "$(head -1 <<<"$1")" = "'"$dc"'" ]' _ "$out"
+    check "#129-AC1 ... detached at the commit, with its own marker" bash -c '"'"$real_git"'" -C "'"$dc"'" rev-parse HEAD | grep -qx "'"$sha"'" && [ -s "'"$(marker_of "$dc")"'" ]'
+    w review add 7 "$sha" --as security
+    check "#129-AC1.2 the same PR and SHA with another label is a separate checkout" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$dc"'" ] && [ -d "'"$ds"'" ]'
+    w review add 7 "$sha"
+    check "#129-AC1.2 ... and so is the same PR and SHA with no label" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$dn"'" ]'
+    w review add 7 "$sha" --as code
+    check "#129-AC1.2 the same PR, SHA and label again is refused, naming the checkout" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "'"$dc"'" <<<"$1"' _ "$err"
+    local bad
+    for bad in Code code1 "" toolonglabelname123 -x "a b" "c/d"; do
+        w review add 7 "$sha" --as "$bad"
+        check "#129-AC1.2 an invalid label '$bad' is refused (exit 2)" rc_is 2
+        w review rm 7 --as "$bad"
+        check "#129-AC2.1 review rm with an invalid label '$bad': exit 2, nothing touched" bash -c '[ '"$rc"' -eq 2 ] && [ -d "'"$dc"'" ]'
+    done
+    w review add 7 "$sha" --as
+    check "#129-AC1.2 --as without a label: exit 2" rc_is 2
+    w review add 7 --as code "$sha" extra
+    check "#129-AC1.2 a stray argument: exit 2" rc_is 2
+    w review rm 7 --as code
+    check "#129-AC2 rm --as code removes only that label's checkout" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$dc"'" ] && [ -d "'"$ds"'" ] && [ -d "'"$dn"'" ] && [ ! -e "'"$(marker_of "$dc")"'" ]'
+    check "#129-AC2 ... and the fetched ref stays while a checkout of the PR is left" bash -c '"'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-7 >/dev/null'
+    w review rm 7 --as docs
+    check "#129-AC2.2 rm --as with no such checkout: exit 0, nothing to remove, the others stay" bash -c '[ '"$rc"' -eq 0 ] && grep -qF "nothing to remove" <<<"$1" && [ -d "'"$ds"'" ]' _ "$out"
+    w review rm 7
+    check "#129-AC2 rm without --as removes every checkout of the PR, labelled or not" bash -c '[ '"$rc"' -eq 0 ] && [ ! -e "'"$ds"'" ] && [ ! -e "'"$dn"'" ]'
+    check "#129-AC2 ... and now the fetched ref is deleted" bash -c '! "'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-7 >/dev/null'
+}
+
+test_129_labels_prune() {
+    new_repo
+    review_env
+    pr_head 7
+    local sha="$PRSHA" dc ds
+    dc="$(rev_dir 7 "$sha")-code"
+    ds="$(rev_dir 7 "$sha")-security"
+    w review add 7 "$sha" --as code
+    w review add 7 "$sha" --as security
+    set_marker "$dc" 9
+    set_marker "$ds" 1
+    w review prune
+    check "#129-AC2.4 prune works per checkout: the old labelled one goes, the young one stays" bash -c '[ ! -e "'"$dc"'" ] && [ -d "'"$ds"'" ]'
+    check "#129-AC2 ... the ref stays while a checkout of the PR is left" bash -c '"'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-7 >/dev/null'
+    set_marker "$ds" 9
+    w review prune
+    check "#129-AC2 once prune removed the last one the ref is deleted" bash -c '[ ! -e "'"$ds"'" ] && ! "'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-7 >/dev/null'
+}
+
 # ---- #129-AC3: the docs ----------------------------------------------------------------------------------------------------
 
 test_129_ac3_docs() {
     local pr_review="$tools/../.claude/skills/pr-review/SKILL.md" wf="$tools/../Docs/workflow.md" usage
     usage=$(bash "$script" 2>&1)
-    check "#129-AC1 the usage shows review add <pr> <sha>" grep -qF "review add <pr> <sha>" <<<"$usage"
-    check "#129-AC2 the usage shows review rm <pr> and review prune" bash -c 'grep -qF "review rm <pr>" <<<"$1" && grep -qF "review prune" <<<"$1"' _ "$usage"
+    check "#129-AC1 the usage shows review add <pr> <sha> [--as <label>]" grep -qF "review add <pr> <sha> [--as <label>]" <<<"$usage"
+    check "#129-AC2 the usage shows review rm <pr> [--as <label>] and review prune" bash -c 'grep -qF "review rm <pr> [--as <label>]" <<<"$1" && grep -qF "review prune" <<<"$1"' _ "$usage"
     check "#129-AC3 pr-review uses tools/wt.sh review add" grep -qF "tools/wt.sh review add" "$pr_review"
     check "#129-AC3 pr-review uses tools/wt.sh review rm" grep -qF "tools/wt.sh review rm" "$pr_review"
     check "#129-AC3 pr-review has no hand-made checkout under /tmp" bash -c '! grep -qF "worktree add --detach" "$1" && ! grep -qF "/tmp}/tmp/review-pr" "$1"' _ "$pr_review"
     check "#129-AC3 pr-review says review commands run against that path while the session stays in the main copy" grep -qi "session stays in the main" "$pr_review"
+    check "#129-AC3 pr-review names the labels: --as code, --as security and --as docs" bash -c 'grep -qF -- "--as code" "$1" && grep -qF -- "--as security" "$1" && grep -qF -- "--as docs" "$1"' _ "$pr_review"
+    check "#129-AC3 workflow.md rule 9 names --as" grep -qF -- "--as" "$wf"
     check "#129-AC3 workflow.md names tools/wt.sh review add and review rm" bash -c 'grep -qF "tools/wt.sh review add" "$1" && grep -qF "tools/wt.sh review rm" "$1"' _ "$wf"
 }
 
@@ -1575,7 +1634,7 @@ all_tests=(test_ac1_add test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state
     test_ac2_6_partial test_ac2_7_idempotence test_ac2_9_environment test_ac2_10_observability test_ac3_symlinks test_ac3_rm_symlinked_parents test_ac3_links_inside test_ac3_outside_and_unregistered \
     test_ac4_docs test_129_ac1_add test_129_ac1_1_inputs test_129_ac1_3_state test_129_ac1_5_concurrency test_129_ac1_6_partial \
     test_129_ac1_head test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
-    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_ac3_docs test_lint)
+    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_labels test_129_labels_prune test_129_ac3_docs test_lint)
 # with arguments, only those test functions run (while iterating on one fix)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
