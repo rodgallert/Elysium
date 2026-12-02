@@ -13,8 +13,8 @@
 #   - create a release (gh release create) or create or push a release tag (<part>-v<x.y.z>).
 # Anything else passes (exit 0), including gh api reads. It over-blocks on purpose: a harmless command that happens to hold
 # these words is refused with a clear reason and can be rewritten. It fails closed: input that is not JSON with a string
-# command, a missing jq and a command over 64 KB all block. A heredoc body is skipped only when that is certain
-# (see parse_heredoc); anything unclear is scanned. It never runs or evals the command and never repeats it (it may
+# command, a missing jq and a command over 64 KB all block. The only text skipped is the body of a review written as
+# cat > <path> <<'MARKER' (see step 1). Every step is linear in the command, because a hook that times out does not block. It never runs or evals the command and never repeats it (it may
 # hold a token).
 #
 # It guards against an agent's honest mistakes. It is not a security boundary (Docs/ai-workflow.md): a command assembled at
@@ -31,82 +31,36 @@ cmd="$(jq -er 'if (.tool_input.command | type) == "string" then .tool_input.comm
 cwd="$(jq -r '.cwd // empty | strings' <<<"$input" 2>/dev/null || true)"
 [ "${#cmd}" -le 65536 ] || block "a command longer than 64 KB is blocked without scanning; split it or write the text to a file"
 
-# 1. drop heredoc bodies (their text is data: a review quoting `gh pr merge` is no merge), but only when sure. A body is
-# skipped only when the line holds exactly one << outside quotes and outside ((...)), the end marker is read the way bash reads
-# it (quotes and backslashes removed, the whole word), a line equal to it follows, and the command that feeds the heredoc is no
-# shell, eval, source, gh, xargs, ssh, sudo or the like (their bodies are code). If any of that is in doubt the whole command
-# is scanned. A here-string (<<<) is no heredoc.
+# 1. one exception to "scan everything": a review body written with exactly
+#      cat > <path> <<'MARKER'        (or >>, or "MARKER"; MARKER is letters, digits and _; the path a plain word)
+#      ...body...
+#      MARKER                          (the last line; nothing after it, the marker nowhere earlier in the body)
+# is data (a review quoting `gh pr merge` is no merge): only its first line is scanned. Any other command holding << is
+# scanned in full, so a heredoc parser's mistakes cannot hide a command. A here-string (<<<) is scanned as text.
 set -f
-shell_words=" bash sh zsh dash ksh csh fish eval source . gh xargs ssh sudo su env nohup timeout nice "
-hd_delim="" hd_dash=0
-parse_heredoc() { # $1 = a line holding <<: sets hd_delim and hd_dash; fails unless it is sure
-    local s="$1" len=${#1} k=0 q="" c pos=-1 count=0 rest word="" x
-    [ "$len" -le 2000 ] || return 1
-    [[ "$s" == *'(('* ]] && return 1
-    while [ "$k" -lt "$len" ]; do
-        c="${s:k:1}"
-        if [ -n "$q" ]; then
-            if [ "$c" = "$q" ]; then q=""; elif [ "$c" = '\' ] && [ "$q" = '"' ]; then k=$((k + 1)); fi
-        else
-            case "$c" in
-                "'" | '"') q="$c" ;;
-                '\') k=$((k + 1)) ;;
-                '<')
-                    if [ "${s:k+1:1}" = '<' ]; then
-                        if [ "${s:k+2:1}" = '<' ]; then k=$((k + 2)); else count=$((count + 1)); pos=$k; k=$((k + 1)); fi
-                    fi
-                    ;;
-            esac
+text="$cmd"
+if [[ "$cmd" == *'<<'* ]]; then
+    c="${cmd//$'\r'/}"
+    c="${c%$'\n'}"
+    first="${c%%$'\n'*}"
+    start_re="^cat +>>? +[A-Za-z0-9_./~+@%:=,-]+ +<<('([A-Za-z0-9_]+)'|\"([A-Za-z0-9_]+)\")$"
+    if [[ "$c" == *$'\n'* && "$first" =~ $start_re ]]; then
+        marker="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+        last="${c##*$'\n'}"
+        if [ "$last" = "$marker" ]; then
+            body="${c#*$'\n'}"
+            body="${body%$'\n'*}"
+            ok=1
+            if [[ "$c" == *$'\n'*$'\n'* ]]; then
+                mapfile -t body_lines <<<"$body"
+                for l in "${body_lines[@]}"; do [ "$l" = "$marker" ] && { ok=0; break; }; done
+            else
+                body=""
+            fi
+            [ "$ok" -eq 1 ] && text="$first"
         fi
-        k=$((k + 1))
-    done
-    [ "$count" -eq 1 ] && [ -z "$q" ] || return 1
-    # the command that feeds it: every word before the <<
-    for x in ${s:0:pos}; do
-        case "$shell_words" in *" $x "* | *" ${x##*/} "*) return 1 ;; esac
-        [ "$x" = -c ] || [ "$x" = -s ] && return 1
-    done
-    rest="${s:pos+2}"
-    hd_dash=0
-    if [ "${rest:0:1}" = "-" ]; then hd_dash=1; rest="${rest:1}"; fi
-    rest="${rest#"${rest%%[![:space:]]*}"}"
-    k=0 q=""
-    while [ "$k" -lt "${#rest}" ]; do
-        c="${rest:k:1}"
-        if [ -n "$q" ]; then
-            if [ "$c" = "$q" ]; then q=""; else word+="$c"; fi
-        else
-            case "$c" in
-                "'" | '"') q="$c" ;;
-                '\') k=$((k + 1)); word+="${rest:k:1}" ;;
-                ' ' | $'\t' | ';' | '&' | '|' | '(' | ')' | '<' | '>') break ;;
-                *) word+="$c" ;;
-            esac
-        fi
-        k=$((k + 1))
-    done
-    [ -z "$q" ] && [ -n "$word" ] || return 1
-    hd_delim="$word"
-}
-
-mapfile -t lines <<<"$cmd"
-text=""
-total=${#lines[@]}
-i=0
-while [ "$i" -lt "$total" ]; do
-    line="${lines[$i]}"
-    text+="$line"$'\n'
-    i=$((i + 1))
-    [[ "$line" == *'<<'* ]] || continue
-    parse_heredoc "$line" || continue
-    j=$i
-    while [ "$j" -lt "$total" ]; do
-        l="${lines[$j]}"
-        [ "$hd_dash" -eq 1 ] && l="${l#"${l%%[!$'\t']*}"}"
-        if [ "$l" = "$hd_delim" ]; then i=$((j + 1)); break; fi
-        j=$((j + 1))
-    done
-done
+    fi
+fi
 
 # 2. words: join backslash-newline, drop fd redirects, break at every separator, drop quotes and backslashes
 t="${text//\\$'\n'/ }"
@@ -163,11 +117,14 @@ check_push() { # $1 = index of the word push in w
                     prefix_of "$opt" --all && block "pushing a mirror, every branch or every tag is blocked"
                     prefix_of "$opt" --tags && block "pushing a mirror, every branch or every tag is blocked"
                     prefix_of "$opt" --follow-tags && block "pushing a mirror, every branch or every tag is blocked"
-                    prefix_of "$opt" --delete && block "pushes with --delete or --prune are blocked"
-                    prefix_of "$opt" --prune && block "pushes with --delete or --prune are blocked"
+                    prefix_of "$opt" --delete && block "deleting a remote branch is blocked; it needs a person"
+                    prefix_of "$opt" --prune && block "deleting a remote branch is blocked; it needs a person"
                 fi
                 ;;
-            -?*) [[ "$x" == *f* ]] && block "force-pushes are blocked" ;;
+            -?*)
+                [[ "$x" == *f* ]] && block "force-pushes are blocked"
+                [[ "$x" == *d* ]] && block "deleting a remote branch is blocked; it needs a person"
+                ;;
             *) positional+=("$x") ;;
         esac
     done
@@ -175,6 +132,7 @@ check_push() { # $1 = index of the word push in w
     for ((i = 0; i < ${#positional[@]}; i++)); do
         x="${positional[$i]}"
         [ "${#x}" -le 200 ] || block "a push argument is too long to check; blocked"
+        [[ "$x" == :* ]] && block "deleting a remote branch is blocked; it needs a person"
         case "$x" in *'$'* | *'*'* | *'?'* | *'['*) block "a push target built from a variable or a pattern cannot be checked; name the branch" ;; esac
         n="${x##*:}"
         n="${n#refs/}"

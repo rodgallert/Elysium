@@ -41,17 +41,18 @@ Separately, `tools/pr.sh verdict` is a local helper for posting a review: it ref
 
 ## The hook
 
-`.claude/settings.json` runs `tools/hooks/guard-git.sh` before every Bash command. It is an accident guard: it scans the words of the command rather than parsing it (it skips a heredoc body only when it is certain the body is plain text: never one fed to a shell, `eval`, `gh` or the like, and never when the end marker, the quoting or the `<<` is in doubt), and refuses with a one-line reason a command that
+`.claude/settings.json` runs `tools/hooks/guard-git.sh` before every Bash command. It is an accident guard: it scans the words of the command rather than parsing it, and refuses with a one-line reason a command that
 
 - pushes to `main` or `release/**` (by name or refspec), force-pushes (including abbreviated options and `+` refspecs), pushes every branch or tag (`--mirror`, `--all`, `--tags`), passes push settings with `-c` or `GIT_CONFIG_*`, or pushes a target built from a variable or pattern;
 - pushes with no explicit branch when the guard cannot tell the branch, which is why agents push with `git push -u origin <branch>`;
 - merges a pull request (`gh` with the word `merge`), writes through `gh api` to merges, refs, contents or releases, or sends a GraphQL `mergeBranch` or `mergePullRequest`;
+- deletes a remote branch (`--delete`, `-d`, a `:<branch>` refspec, `--prune`): deleting a remote branch needs a person;
 - sets a `gh` alias or a git `alias.*`;
 - creates a release or a release tag.
 
-`gh api` reads pass. It over-blocks on purpose: a harmless command that holds these words is refused with the reason and can be rewritten. Bad hook input, a missing `jq` and a command over 64 KB are blocked too.
+`gh api` reads pass. The only text it does not scan is the body of a review written in exactly this form, so a review can quote a blocked command: `cat > <path> <<'EOF'`, the body, then a last line `EOF` and nothing after it (the marker letters, digits or `_`, quoted, the path a plain word). A heredoc in any other form is scanned in full, including its body. It over-blocks on purpose: a harmless command that holds these words is refused with the reason and can be rewritten. Bad hook input, a missing `jq` and a command over 64 KB are blocked too.
 
-It guards against honest mistakes and is not a security boundary. It does not stop a determined bypass: a command assembled at run time, a `disableAllHooks` setting in an untracked local settings file, a hook that cannot run (a missing file or shell, where Claude Code carries on), or other tools than `Bash` that run commands. GitHub's rulesets are what enforce the push and merge rules. Changing the hook or `.claude/settings.json` is a tracked change that shows in review.
+It guards against honest mistakes and is not a security boundary. It does not stop a determined bypass: a command assembled at run time, a `disableAllHooks` setting in an untracked local settings file, a hook that cannot run (a missing file or shell, where Claude Code carries on), or other tools than `Bash` that run commands. GitHub's rulesets are what enforce the push and merge rules. A hook that times out does not block the command (Claude Code treats it as a non-blocking error), which is why the hook stays linear in the size of the command, has an explicit 10 s timeout in `.claude/settings.json`, and blocks anything over 64 KB. Changing the hook or `.claude/settings.json` is a tracked change that shows in review.
 
 ## What stays private
 
