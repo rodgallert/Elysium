@@ -129,7 +129,8 @@ account is reused; activation only asks for what's missing.
 ### 5.2 Activation flow
 
 1. Each product is registered in Accounts as an OIDC client and declares the **profile fields it
-   requires** (Prince sellers: CPF for withdrawals; a property app: phone and address).
+   requires** (Prince sellers: CPF, for invoices and payee registration in v0.1, and checked
+   before withdrawals; a property app: phone and address).
 2. The first time a signed-in person opens a product, Accounts shows an **activation screen**:
    which data the product will receive, plus a form for **only the required fields still missing**.
 3. Accounts records the activation (account, product, date, data the product may see) and the
@@ -147,6 +148,9 @@ account is reused; activation only asks for what's missing.
   without touching the account or other products.
 - **"Verified" means verified:** a CPF passing the checksum is *valid*, not *verified*. Products
   that need real verification (e.g. withdrawals) check the verification status, not just presence.
+  Prince requires the producer's CPF in v0.1 (collected and kept by Accounts at activation) and still
+  checks its verification status before any withdrawal, which stays blocked until verification
+  exists.
 - **Decided — the same user id in every product.** All products are first-party, so a
   per-product id would add complexity without protecting anyone.
 
@@ -413,11 +417,11 @@ Several popular libraries changed licence in 2025, which affects the choice:
 |---|---|
 | Sign up / sign in (planned) | Accounts |
 | `Producer` name/email/password | Accounts (shared personal data) |
-| Producer CPF | Accounts (verification status checked by Prince before withdrawals; nothing verifies CPF in Masquerade v1, so withdrawals stay blocked until it does) |
+| Producer CPF | Accounts (collected in v0.1 for invoices and payee registration; verification status checked by Prince before withdrawals; nothing verifies CPF in Masquerade v1, so withdrawals stay blocked until it does) |
 | Producer profile | Prince backend |
 | Producer balance, `Withdrawal` | Ledger (Prince keeps the withdrawal rules) |
 | Fee schedules | Prince backend, recorded as Ledger entries |
-| `Product`, `Offer`, `Transaction`, `Buyer` | Prince backend (`Buyer` personal data from Accounts once buyers have accounts) |
+| `Product`, `Offer`, `Transaction`, `Buyer` | Prince backend (in v0.1 every buyer gets an Accounts record at purchase, with name, email and CPF; the CPF passes through the checkout and the BFF in flight and is never stored or logged by Prince; `Buyer` personal data is read from Accounts) |
 | `ProductFile` | Files (Prince keeps the reference) |
 | Jobs admin login (own Identity store) | Accounts, eventually |
 
@@ -570,7 +574,36 @@ credentials for databases, Redis and the broker; encrypted personal data; append
   having checked.
 - **No network-location trust in code:** no "internal" route skips authentication, no IP address
   counts as identity; everything is written as production code, as if behind a VPN that's already
-  been breached.
+  been breached. **This rule has no exception.** A caller's address may key a rate limit, but never
+  identifies or authorises anyone; a gateway's published IP range may be an extra filter on a
+  webhook, never what authenticates it.
+- **Written exception for public routes (decisions 49 and 57 of `Prince/Docs/design.md`).** It
+  exempts a route from needing a *user token* and nothing else; the rule above still holds.
+  - Keeper holds an **explicit allowlist of public routes**, for buyers who have no account until
+    after the purchase has gone through. Each entry is an exact method and path, with no prefixes or
+    wildcards, and its own rate limit; adding one is a written change to this section with its own
+    decision. The design names these routes (it gives no method and path yet, so they are listed by
+    its names): the checkout's stub page and its public reads (the offer data and image the stub
+    names, and nothing else), the checkout submit, the Pix order-status subscription and its status
+    fetch. The ticket that builds Keeper's routes writes the exact method and path entries into this
+    section, so the list never lives only in Keeper's configuration. The stub page, its public reads
+    and the checkout submit are anonymous by design and are protected by their rate limits, input
+    validation and a neutral not-found answer; the status subscription and the status fetch carry
+    the channel token, as below.
+  - The status subscription and the status fetch are "authorised by a short-lived channel token
+    issued at submit, not the order reference", "return status only", and carry "a rate limit and a
+    cap on open connections per token". The channel and its token live at most as long as the Pix QR
+    code (the QR expiry setting, cited from the design, not restated here).
+  - "Behind the allowlist the checkout calls the BFF with its own service token, so no service
+    accepts an unauthenticated call."
+  - The allowlist is not authentication: the service behind a public route still checks the
+    credential that route has (channel token, webhook secret or signature) and validates its input.
+  - **Payment gateway webhooks** are a separate route type at Keeper, not allowlist entries. They are
+    received by Vitae, on "a path and secret per gateway", checked with a "timestamp window", with
+    event ids namespaced by gateway, the event matched to a known attempt, and "the status
+    re-fetched from the gateway" (decision 42); the gateway's request signature (or its shared
+    secret, where a gateway offers no signature) is verified by the receiving service.
+  - Only these routes and health checks skip user authentication.
 - **TLS between every service in production** (databases, Redis and the broker included), with
   services able to present client certificates later.
 - **The edge normalises request paths for every service:** raw characters RFC 3986 doesn't allow in a
