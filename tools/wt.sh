@@ -22,13 +22,14 @@
 #                     locked one, the current directory, or anything the path rules below refuse. No worktree: "nothing to
 #                     remove", exit 0.
 #
-# review add <pr> <sha>  a detached checkout of the PR's commit <sha> (a full, lower-case 40-character id reachable from
-#                     refs/pull/<pr>/head after a fetch) at <root>/elysium-review-<pr>-<sha7>, where <root> is
+# review add <pr> <sha>  a detached checkout of the PR's commit <sha> (a full, lower-case 40-character id equal to the
+#                     head of refs/pull/<pr>/head, fetched once) at <root>/elysium-review-<pr>-<sha7>, where <root> is
 #                     ${XDG_CACHE_HOME:-$HOME/.cache}/elysium-reviews: always outside the repository, so a PR's own .claude/ and
 #                     CLAUDE.md never become project configuration. Prints the path. The root (mode 700, no symlink in its path,
 #                     owned by you) is checked on every run and never repaired silently. Git runs with hooks, fsmonitor, file
 #                     transports, filters and submodules switched off. A marker file next to the checkout records its time.
-# review rm <pr>      removes every review checkout of that PR and its worktree registrations, uncommitted files included.
+# review rm <pr>      removes every review checkout of that PR, its worktree registrations and the fetched ref
+#                     refs/elysium-review/pr-<pr>, uncommitted files included.
 # review prune        removes review checkouts whose marker is older than 7 days, unless a lock is held or the marker's pid is alive.
 #
 # Path rules for rm: it removes only a registered worktree of this repository whose real path (symlinks resolved with
@@ -656,18 +657,14 @@ finish_review() {
 review_name_ok() { [[ "${1##*/}" =~ ^elysium-review-([1-9][0-9]{0,6})-[0-9a-f]{7}$ ]]; }
 
 do_review_add() {
-    local msg head now dir="$RROOT/elysium-review-$rpr-${rsha:0:7}"
+    local msg head dir="$RROOT/elysium-review-$rpr-${rsha:0:7}"
     local -a cfg
     exists "$dir" && refuse "review $rpr: the checkout $dir already exists (review rm $rpr removes it)"
     msg=$(gitr fetch -q --no-tags --no-recurse-submodules origin "+refs/pull/$rpr/head:refs/elysium-review/pr-$rpr" 2>&1) ||
         refuse "review $rpr: cannot fetch refs/pull/$rpr/head from origin: $(show "$(printf '%s\n' "$msg" | tail -n 1)"); nothing was created"
     head=$(gitr rev-parse --verify -q "refs/elysium-review/pr-$rpr^{commit}") || refuse "review $rpr: the fetched head of the PR cannot be read"
-    gitr cat-file -e "$rsha^{commit}" 2>/dev/null || refuse "review $rpr: $rsha is not a commit of PR #$rpr (its head is $head)"
-    gitr merge-base --is-ancestor "$rsha" "$head" 2>/dev/null || refuse "review $rpr: $rsha is not reachable from the head of PR #$rpr ($head)"
-    # the head must not have moved since the fetch
-    now=$(gitr ls-remote origin "refs/pull/$rpr/head" 2>/dev/null | cut -f1 | head -n 1) || now=""
-    [ -n "$now" ] || refuse "review $rpr: cannot read the current head of PR #$rpr from origin; nothing was created"
-    [ "$now" = "$head" ] || refuse "review $rpr: the head of PR #$rpr moved to $now after it was fetched (fetched $head); run again; nothing was created"
+    # only the head the fetch just returned is accepted (a PR that moved on gets a refusal naming its new head)
+    [ "$rsha" = "$head" ] || refuse "review $rpr: $rsha is not the head of PR #$rpr; its current head is $head; nothing was created"
 
     # nothing runs from the checkout or its tree: no hooks, fsmonitor, file transport, smudge/process filters or submodule update
     cfg=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.file.allow=never -c submodule.recurse=false)
@@ -714,10 +711,14 @@ remove_review_checkout() {
     echo "removed: $p"
 }
 
+# drop_review_ref <pr>: the local ref review add fetched the PR's head into
+drop_review_ref() { gitr update-ref -d "refs/elysium-review/pr-$1" >/dev/null 2>&1 || true; }
+
 do_review_rm() {
     local p e cwd
     local -a found=()
     if ! check_review_root 0; then
+        drop_review_ref "$rpr"
         echo "nothing to remove: PR $rpr has no review checkout"
         exit 0
     fi
@@ -733,6 +734,7 @@ do_review_rm() {
         fi
     done
     if [ "${#found[@]}" -eq 0 ]; then
+        drop_review_ref "$rpr"
         echo "nothing to remove: PR $rpr has no review checkout"
         exit 0
     fi
@@ -749,6 +751,7 @@ do_review_rm() {
         esac
     done
     for p in "${found[@]}"; do remove_review_checkout "$p"; done
+    drop_review_ref "$rpr"
     exit 0
 }
 
@@ -786,6 +789,7 @@ do_review_prune() {
         fi
         holding=1
         remove_review_checkout "$e"
+        drop_review_ref "$pr"
         removed=$((removed + 1))
         release_lock
         holding=0

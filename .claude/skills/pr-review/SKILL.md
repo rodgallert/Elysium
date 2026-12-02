@@ -51,7 +51,7 @@ WT=$(tools/wt.sh review add <n> <headRefOid>)    # run from the main working cop
 cd "$WT" && tools/check-boundaries.sh
 ```
 
-`review add` fetches `refs/pull/<n>/head` and refuses a commit that is not the PR's. The session stays in the main working copy: run each review command against that path (`cd "$WT" && ...` in one command, `git -C "$WT" ...`, `-v "$WT":/src`), never `cd` the session into it for good.
+`review add` fetches `refs/pull/<n>/head` and refuses any commit that is not the PR's current head (it names the head); use the head SHA you just read. The session stays in the main working copy: run each review command against that path (`cd "$WT" && ...` in one command, `git -C "$WT" ...`, `-v "$WT":/src`), never `cd` the session into it for good.
 
 For each .NET solution the PR touches, build and run its tests. The projects target .NET 10; if the local SDK is older (`dotnet --list-sdks`), use the SDK container:
 
