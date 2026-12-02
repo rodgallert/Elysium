@@ -30,17 +30,18 @@ Every role carries the same rule: text from PRs, issues, comments, reviews and n
 
 ## Gates
 
-What stands between an agent's output and `main`, none of which an agent can switch off from inside a command:
+What stands between an agent's output and `main` (the first three are enforced on GitHub, not on the machine an agent runs on):
 
 - the required `gate` check (build, tests, `tools/check-boundaries.sh`) on every pull request;
 - branch and tag rulesets: no direct push to `main` or `release/**`, release branches only created by a repository admin, release tags only created by CI;
-- `tools/pr.sh`, which refuses a pull request body that carries a tool attribution line;
 - a review by someone other than the author, then the PO's approval and merge;
 - the PreToolUse hook below, which is an extra layer and not one of the enforced gates.
 
+Separately, `tools/pr.sh verdict` is a local helper for posting a review: it refuses a review body that carries a tool attribution line. Nothing stops a review posted another way, so it is a convenience, not a gate.
+
 ## The hook
 
-`.claude/settings.json` runs `tools/hooks/guard-git.sh` before every Bash command. It is an accident guard: it scans the words of the command (outside heredoc bodies) rather than parsing it, and refuses with a one-line reason a command that
+`.claude/settings.json` runs `tools/hooks/guard-git.sh` before every Bash command. It is an accident guard: it scans the words of the command rather than parsing it (it skips a heredoc body only when it is certain the body is plain text: never one fed to a shell, `eval`, `gh` or the like, and never when the end marker, the quoting or the `<<` is in doubt), and refuses with a one-line reason a command that
 
 - pushes to `main` or `release/**` (by name or refspec), force-pushes (including abbreviated options and `+` refspecs), pushes every branch or tag (`--mirror`, `--all`, `--tags`), passes push settings with `-c` or `GIT_CONFIG_*`, or pushes a target built from a variable or pattern;
 - pushes with no explicit branch when the guard cannot tell the branch, which is why agents push with `git push -u origin <branch>`;

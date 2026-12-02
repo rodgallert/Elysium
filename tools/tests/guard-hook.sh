@@ -229,7 +229,7 @@ passes "#169-AC3.2 release/ words that are not pushes" 'git log release/api-1.0 
 # --- heredocs: skipped only when sure, otherwise the whole command is scanned (#169-AC3.1, round 2 of the review)
 blocked "#169-AC3.1 a quoted << is not a heredoc" $'echo "<<EOF"\ngit push origin main\nEOF'
 blocked "#169-AC3.1 a shift is not a heredoc" $'echo $((x<<y))\ngit push origin main'
-blocked "#169-AC3.1 a delimiter with quotes inside is read the way bash does (E\\"OF\\" is EOF)" $'cat <<E"OF" >/dev/null\nx\nEOF\ngit push origin main'
+blocked "#169-AC3.1 a delimiter with quotes inside is read the way bash does (a quoted letter inside the word)" $'cat <<E"OF" >/dev/null\nx\nEOF\ngit push origin main'
 blocked "#169-AC3.1 EOF-X is a delimiter of its own" $'cat <<EOF-X\nbody\nEOF-X\ngit push origin main'
 blocked "#169-AC3.1 a heredoc fed to bash is code" $'bash <<\'EOF\'\ngit push origin main\nEOF'
 blocked "#169-AC3.1 a heredoc fed to sh -s is code" $'sh -s <<EOF\ngh pr merge 1\nEOF'
@@ -240,7 +240,7 @@ blocked "#169-AC3.1 a heredoc quoted inside a commit message does not hide the n
 blocked "#169-AC3.1 a heredoc whose end marker never comes is scanned" $'cat <<EOF\ngit push origin main'
 blocked "#169-AC3.1 two heredocs on one line are scanned" $'cat <<A <<B\ngit push origin main\nA\nB'
 blocked "#169-AC3.1 text after the end marker is scanned" $'cat <<\'EOF\' > body.md\nhello\nEOF\ngit push origin main'
-passes "#169-AC3.1 the delimiter E\\"OF\\" ends at EOF" $'cat > f <<E"OF"\ngh pr merge 5\nEOF\nls'
+passes "#169-AC3.1 a delimiter with a quoted part ends at the unquoted word" $'cat > f <<E"OF"\ngh pr merge 5\nEOF\nls'
 passes "#169-AC3.1 EOF-X ends at EOF-X, a quoted command in the body passes" $'cat <<EOF-X\ngit push origin main\nEOF-X\nls'
 passes "#169-AC3.1 a tab-indented end marker of <<- ends the body" $'cat <<-\'EOF\' > body.md\n\tgh pr merge 5\n\tEOF\nls'
 passes "#169-AC3.1 a reviewer writing a body that quotes a merge" $'cat > /tmp/review.md <<\'EOF\'\nDo not run `gh pr merge 5` or git push origin main.\nEOF'

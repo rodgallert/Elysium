@@ -13,7 +13,8 @@
 #   - create a release (gh release create) or create or push a release tag (<part>-v<x.y.z>).
 # Anything else passes (exit 0), including gh api reads. It over-blocks on purpose: a harmless command that happens to hold
 # these words is refused with a clear reason and can be rewritten. It fails closed: input that is not JSON with a string
-# command, a missing jq and a command over 64 KB all block. It never runs or evals the command and never repeats it (it may
+# command, a missing jq and a command over 64 KB all block. A heredoc body is skipped only when that is certain
+# (see parse_heredoc); anything unclear is scanned. It never runs or evals the command and never repeats it (it may
 # hold a token).
 #
 # It guards against an agent's honest mistakes. It is not a security boundary (Docs/ai-workflow.md): a command assembled at
@@ -30,22 +31,82 @@ cmd="$(jq -er 'if (.tool_input.command | type) == "string" then .tool_input.comm
 cwd="$(jq -r '.cwd // empty | strings' <<<"$input" 2>/dev/null || true)"
 [ "${#cmd}" -le 65536 ] || block "a command longer than 64 KB is blocked without scanning; split it or write the text to a file"
 
-# 1. drop heredoc bodies (their text is data: a review quoting `gh pr merge` is no merge); a here-string (<<<) is no heredoc
-heredoc_re="(^|[^<])<<(-?)[[:space:]]*[\\'\"]?([A-Za-z_][A-Za-z0-9_]*)"
-text="" term="" dash=0
-while IFS= read -r line || [ -n "$line" ]; do
-    if [ -n "$term" ]; then
-        l="$line"
-        [ "$dash" -eq 1 ] && l="${l#"${l%%[!$'\t']*}"}"
-        [ "$l" = "$term" ] && term=""
-        continue
-    fi
+# 1. drop heredoc bodies (their text is data: a review quoting `gh pr merge` is no merge), but only when sure. A body is
+# skipped only when the line holds exactly one << outside quotes and outside ((...)), the end marker is read the way bash reads
+# it (quotes and backslashes removed, the whole word), a line equal to it follows, and the command that feeds the heredoc is no
+# shell, eval, source, gh, xargs, ssh, sudo or the like (their bodies are code). If any of that is in doubt the whole command
+# is scanned. A here-string (<<<) is no heredoc.
+set -f
+shell_words=" bash sh zsh dash ksh csh fish eval source . gh xargs ssh sudo su env nohup timeout nice "
+hd_delim="" hd_dash=0
+parse_heredoc() { # $1 = a line holding <<: sets hd_delim and hd_dash; fails unless it is sure
+    local s="$1" len=${#1} k=0 q="" c pos=-1 count=0 rest word="" x
+    [ "$len" -le 2000 ] || return 1
+    [[ "$s" == *'(('* ]] && return 1
+    while [ "$k" -lt "$len" ]; do
+        c="${s:k:1}"
+        if [ -n "$q" ]; then
+            if [ "$c" = "$q" ]; then q=""; elif [ "$c" = '\' ] && [ "$q" = '"' ]; then k=$((k + 1)); fi
+        else
+            case "$c" in
+                "'" | '"') q="$c" ;;
+                '\') k=$((k + 1)) ;;
+                '<')
+                    if [ "${s:k+1:1}" = '<' ]; then
+                        if [ "${s:k+2:1}" = '<' ]; then k=$((k + 2)); else count=$((count + 1)); pos=$k; k=$((k + 1)); fi
+                    fi
+                    ;;
+            esac
+        fi
+        k=$((k + 1))
+    done
+    [ "$count" -eq 1 ] && [ -z "$q" ] || return 1
+    # the command that feeds it: every word before the <<
+    for x in ${s:0:pos}; do
+        case "$shell_words" in *" $x "* | *" ${x##*/} "*) return 1 ;; esac
+        [ "$x" = -c ] || [ "$x" = -s ] && return 1
+    done
+    rest="${s:pos+2}"
+    hd_dash=0
+    if [ "${rest:0:1}" = "-" ]; then hd_dash=1; rest="${rest:1}"; fi
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+    k=0 q=""
+    while [ "$k" -lt "${#rest}" ]; do
+        c="${rest:k:1}"
+        if [ -n "$q" ]; then
+            if [ "$c" = "$q" ]; then q=""; else word+="$c"; fi
+        else
+            case "$c" in
+                "'" | '"') q="$c" ;;
+                '\') k=$((k + 1)); word+="${rest:k:1}" ;;
+                ' ' | $'\t' | ';' | '&' | '|' | '(' | ')' | '<' | '>') break ;;
+                *) word+="$c" ;;
+            esac
+        fi
+        k=$((k + 1))
+    done
+    [ -z "$q" ] && [ -n "$word" ] || return 1
+    hd_delim="$word"
+}
+
+mapfile -t lines <<<"$cmd"
+text=""
+total=${#lines[@]}
+i=0
+while [ "$i" -lt "$total" ]; do
+    line="${lines[$i]}"
     text+="$line"$'\n'
-    if [[ "$line" =~ $heredoc_re ]]; then
-        term="${BASH_REMATCH[3]}"
-        [ "${BASH_REMATCH[2]}" = "-" ] && dash=1 || dash=0
-    fi
-done <<<"$cmd"
+    i=$((i + 1))
+    [[ "$line" == *'<<'* ]] || continue
+    parse_heredoc "$line" || continue
+    j=$i
+    while [ "$j" -lt "$total" ]; do
+        l="${lines[$j]}"
+        [ "$hd_dash" -eq 1 ] && l="${l#"${l%%[!$'\t']*}"}"
+        if [ "$l" = "$hd_delim" ]; then i=$((j + 1)); break; fi
+        j=$((j + 1))
+    done
+done
 
 # 2. words: join backslash-newline, drop fd redirects, break at every separator, drop quotes and backslashes
 t="${text//\\$'\n'/ }"
@@ -64,7 +125,6 @@ words_have() { local x; for x in "${w[@]}"; do [[ "$x" == $1 ]] && return 0; don
 
 # the guard can tell the branch only when nothing in the command can change the directory or the repository
 uncertain=0
-set -f
 for x in $t; do
     case "$x" in
         cd | pushd | popd | -C | -C* | --git-dir* | --work-tree* | GIT_DIR=* | GIT_WORK_TREE=* | *GIT_DIR=* ) uncertain=1 ;;
@@ -95,7 +155,7 @@ check_push() { # $1 = index of the word push in w
             +*) block "force-pushes are blocked (a + refspec)" ;;
             --*)
                 opt="${x%%=*}"
-                if [ "${#opt}" -ge 4 ]; then
+                if [ "${#opt}" -ge 3 ]; then
                     prefix_of "$opt" --force && block "force-pushes are blocked"
                     prefix_of "$opt" --force-with-lease && block "force-pushes are blocked"
                     prefix_of "$opt" --force-if-includes && block "force-pushes are blocked"
@@ -103,6 +163,8 @@ check_push() { # $1 = index of the word push in w
                     prefix_of "$opt" --all && block "pushing a mirror, every branch or every tag is blocked"
                     prefix_of "$opt" --tags && block "pushing a mirror, every branch or every tag is blocked"
                     prefix_of "$opt" --follow-tags && block "pushing a mirror, every branch or every tag is blocked"
+                    prefix_of "$opt" --delete && block "pushes with --delete or --prune are blocked"
+                    prefix_of "$opt" --prune && block "pushes with --delete or --prune are blocked"
                 fi
                 ;;
             -?*) [[ "$x" == *f* ]] && block "force-pushes are blocked" ;;
@@ -130,7 +192,7 @@ check_push() { # $1 = index of the word push in w
 }
 
 check_gh() {
-    local i x v writes=0 touches=0
+    local i x v writes=0 touches=0 graphql=0 filearg=0
     words_have merge && block "merging a pull request is blocked; the PO merges"
     if words_have release && words_have create; then block "creating a release is blocked; CI creates the release and its tag"; fi
     if words_have alias && { words_have set || words_have import; }; then block "gh aliases are blocked (a gh alias set could hide a blocked command)"; fi
@@ -145,10 +207,10 @@ check_gh() {
             -[fF]* | --field* | --raw-field* | --input*) writes=1 ;;
         esac
         [[ "$x" =~ (^|/)(merges?|refs|contents|releases)(/|$)|git/tags ]] && touches=1
-        if [ "$x" = graphql ]; then
-            for v in "${w[@]}"; do [[ "$v" == *=@* || "$v" == --input* ]] && block "a GraphQL query read from a file or stdin cannot be checked; blocked"; done
-        fi
+        [ "$x" = graphql ] && graphql=1
+        [[ "$x" == *=@* || "$x" == --input* ]] && filearg=1
     done
+    if [ "$graphql" -eq 1 ] && [ "$filearg" -eq 1 ]; then block "a GraphQL query read from a file or stdin cannot be checked; blocked"; fi
     if [ "$writes" -eq 1 ] && [ "$touches" -eq 1 ]; then block "gh api calls that write merges, refs, contents or releases are blocked"; fi
     return 0
 }
