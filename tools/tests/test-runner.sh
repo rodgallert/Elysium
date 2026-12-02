@@ -156,6 +156,8 @@ test_ac1_fixture() {
 
 # a literal that exactly one case of the suite names, the number of its ran case(s), per suite
 suite_cases=(
+    "agent-files|#169-AC1.2 exactly five tracked files under .claude/agents|1"
+    "guard-hook|#169-AC3.2 main-fix is not main|1"
     "check-compose-images|an uppercase name fails|1"
     "ci-tools|ci-gate.sh knows every job of build.yml|1"
     "env-check|Silo user of 2 characters|1"

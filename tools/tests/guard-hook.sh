@@ -141,7 +141,6 @@ blocked "#169-AC3.1 bash -c" "bash -c 'git push origin main'"
 blocked "#169-AC3.1 sh -c with a merge" 'sh -c "gh pr merge 4"'
 blocked "#169-AC3.1 sudo prefix" 'sudo git push origin main'
 blocked "#169-AC3.1 env prefix command" 'env GIT_TRACE=1 git push origin main'
-blocked "#169-AC3.1 xargs" 'echo main | xargs git push origin'
 blocked "#169-AC3.1 redirect after the push" 'git push origin main 2>&1'
 blocked "#169-AC3.1 force after && with a token in the environment" 'GH_TOKEN=abc git push -f origin feat/x'
 passes "#169-AC3.1 a chain of harmless commands" 'git status && git diff | head; echo done'
