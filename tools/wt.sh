@@ -4,8 +4,8 @@
 #
 # Usage: tools/wt.sh add [--new] <branch>
 #        tools/wt.sh rm <branch> [--force]
-#        tools/wt.sh review add <pr> <sha>
-#        tools/wt.sh review rm <pr>
+#        tools/wt.sh review add <pr> <sha> [--as <label>]
+#        tools/wt.sh review rm <pr> [--as <label>]
 #        tools/wt.sh review prune
 # Exit codes: 0 done or nothing to do, 1 refused or failed (the last line says why), 2 usage (a bad branch name or arguments).
 # Local git only: no network and no gh call (the unpushed check reads the remote-tracking refs present locally; run
@@ -23,13 +23,14 @@
 #                     remove", exit 0.
 #
 # review add <pr> <sha>  a detached checkout of the PR's commit <sha> (a full, lower-case 40-character id equal to the
-#                     head of refs/pull/<pr>/head, fetched once) at <root>/elysium-review-<pr>-<sha7>, where <root> is
+#                     head of refs/pull/<pr>/head, fetched once) at <root>/elysium-review-<pr>-<sha7>[-<label>], where <root> is
 #                     ${XDG_CACHE_HOME:-$HOME/.cache}/elysium-reviews: always outside the repository, so a PR's own .claude/ and
 #                     CLAUDE.md never become project configuration. Prints the path. The root (mode 700, no symlink in its path,
 #                     owned by you) is checked on every run and never repaired silently. Git runs with hooks, fsmonitor, file
 #                     transports, filters and submodules switched off. A marker file next to the checkout records its time.
-# review rm <pr>      removes every review checkout of that PR, its worktree registrations and the fetched ref
-#                     refs/elysium-review/pr-<pr>, uncommitted files included.
+# --as <label>        (^[a-z]{1,16}$) gives the checkout its own name, so a code and a security review of one commit don't share one.
+# review rm <pr>      removes every review checkout of that PR (only the one with the label given to --as), its worktree registrations and the fetched ref
+#                     refs/elysium-review/pr-<pr> once none is left, uncommitted files included.
 # review prune        removes review checkouts whose marker is older than 7 days, unless a lock is held or the marker's pid is alive.
 #
 # Path rules for rm: it removes only a registered worktree of this repository whose real path (symlinks resolved with
@@ -41,7 +42,7 @@ unset CDPATH
 
 name_of_script=wt.sh
 usage() {
-    echo "Usage: $name_of_script add [--new] <branch> | rm <branch> [--force] | review add <pr> <sha> | review rm <pr> | review prune" >&2
+    echo "Usage: $name_of_script add [--new] <branch> | rm <branch> [--force] | review add <pr> <sha> [--as <label>] | review rm <pr> [--as <label>] | review prune" >&2
     exit 2
 }
 # show <text>: the text with anything unprintable replaced, safe for one line of output
@@ -64,12 +65,35 @@ phys() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 [ "$#" -ge 1 ] || usage
 cmd="$1"
 shift
-rmode="" rpr="" rsha=""
-# parse_review <args>: review add <pr> <sha> | review rm <pr> | review prune
+rmode="" rpr="" rsha="" rlabel="" rsuffix=""
+# parse_review <args>: review add <pr> <sha> [--as <label>] | review rm <pr> [--as <label>] | review prune
 parse_review() {
+    local -a pos=()
     rmode="${1:-}"
     [ "$#" -ge 1 ] || usage
     shift
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --as)
+                [ "$rmode" = add ] || [ "$rmode" = rm ] || usage
+                [ "$#" -ge 2 ] || usage
+                [ -z "$rsuffix" ] || usage
+                rlabel="$2"
+                if ! [[ "$rlabel" =~ ^[a-z]{1,16}$ ]]; then
+                    echo "$name_of_script: [$(show "$rlabel")] is not a valid label (1 to 16 lower-case letters)" >&2
+                    exit 2
+                fi
+                rsuffix="-$rlabel"
+                shift 2
+                ;;
+            -?*) usage ;;
+            *)
+                pos+=("$1")
+                shift
+                ;;
+        esac
+    done
+    set -- "${pos[@]+"${pos[@]}"}"
     case "$rmode" in
         add) [ "$#" -eq 2 ] || usage ;;
         rm) [ "$#" -eq 1 ] || usage ;;
@@ -654,10 +678,10 @@ finish_review() {
 }
 
 # review_name_ok <path>: a review checkout name under the root (for this PR when given): elysium-review-<pr>-<sha7>
-review_name_ok() { [[ "${1##*/}" =~ ^elysium-review-([1-9][0-9]{0,6})-[0-9a-f]{7}$ ]]; }
+review_name_ok() { [[ "${1##*/}" =~ ^elysium-review-([1-9][0-9]{0,6})-[0-9a-f]{7}(-[a-z]{1,16})?$ ]]; }
 
 do_review_add() {
-    local msg head dir="$RROOT/elysium-review-$rpr-${rsha:0:7}"
+    local msg head dir="$RROOT/elysium-review-$rpr-${rsha:0:7}$rsuffix"
     local -a cfg
     exists "$dir" && refuse "review $rpr: the checkout $dir already exists (review rm $rpr removes it)"
     msg=$(gitr fetch -q --no-tags --no-recurse-submodules origin "+refs/pull/$rpr/head:refs/elysium-review/pr-$rpr" 2>&1) ||
@@ -712,7 +736,14 @@ remove_review_checkout() {
 }
 
 # drop_review_ref <pr>: the local ref review add fetched the PR's head into
-drop_review_ref() { gitr update-ref -d "refs/elysium-review/pr-$1" >/dev/null 2>&1 || true; }
+# (only when no checkout of that PR is left)
+drop_review_ref() {
+    local e
+    for e in "$RROOT"/elysium-review-"$1"-*; do
+        if [[ "${e##*/}" =~ ^elysium-review-$1-[0-9a-f]{7}(-[a-z]{1,16})?$ ]] && exists "$e"; then return 0; fi
+    done
+    gitr update-ref -d "refs/elysium-review/pr-$1" >/dev/null 2>&1 || true
+}
 
 do_review_rm() {
     local p e cwd
@@ -726,10 +757,10 @@ do_review_rm() {
     take_lock
     load_worktrees
     for e in "$RROOT"/elysium-review-"$rpr"-*; do
-        if [[ "${e##*/}" =~ ^elysium-review-$rpr-[0-9a-f]{7}$ ]] && exists "$e"; then found+=("$e"); fi
+        if [[ "${e##*/}" =~ ^elysium-review-$rpr-[0-9a-f]{7}(-[a-z]{1,16})?$ ]] && exists "$e" && { [ -z "$rlabel" ] || [ "${BASH_REMATCH[1]}" = "-$rlabel" ]; }; then found+=("$e"); fi
     done
     for p in "${WT_PATH[@]}"; do
-        if [[ "$p" == "$RROOT"/elysium-review-"$rpr"-??????? ]] && [[ "${p##*/}" =~ ^elysium-review-$rpr-[0-9a-f]{7}$ ]]; then
+        if [[ "$p" == "$RROOT"/elysium-review-"$rpr"-* ]] && [[ "${p##*/}" =~ ^elysium-review-$rpr-[0-9a-f]{7}(-[a-z]{1,16})?$ ]] && { [ -z "$rlabel" ] || [ "${BASH_REMATCH[1]}" = "-$rlabel" ]; }; then
             [[ " ${found[*]} " == *" $p "* ]] || found+=("$p")
         fi
     done

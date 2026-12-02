@@ -47,7 +47,7 @@ Find the linked issue(s): the `Closes #n` lines in the body. Read each with `gh 
 Never switch branches in the main working copy: another session uses it. Use a review checkout, made by `tools/wt.sh` (never by hand): a detached checkout of the PR's head commit under `${XDG_CACHE_HOME:-$HOME/.cache}/elysium-reviews/`, always outside the repository, so the PR's own `.claude/` and `CLAUDE.md` never become project configuration for the session.
 
 ```
-WT=$(tools/wt.sh review add <n> <headRefOid>)    # run from the main working copy; prints the path
+WT=$(tools/wt.sh review add <n> <headRefOid> --as code)    # run from the main working copy; prints the path; `--as security` for a security review and `--as docs` for a docs read-through, so reviews of one PR running side by side each get their own checkout
 cd "$WT" && tools/check-boundaries.sh
 ```
 
@@ -61,7 +61,7 @@ docker run --rm -v "$WT":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet t
 
 Tests that need Postgres, RabbitMQ or Redis start them themselves (containers); if they can't run here, say so under "Not checked". For each frontend the PR touches: `npm ci && npm run build`, plus `npm run lint` when the app has a lint script.
 
-A known warning that the service's `CLAUDE.md` already lists is not a finding; any other new warning is. Keep the review checkout until the loosen-a-rule step in section 3 is done. When done: `tools/wt.sh review rm <n>` (it removes every review checkout of that PR, uncommitted changes included; `tools/wt.sh review prune` clears any older than 7 days).
+A known warning that the service's `CLAUDE.md` already lists is not a finding; any other new warning is. Keep the review checkout until the loosen-a-rule step in section 3 is done. When done: `tools/wt.sh review rm <n> --as code` (without `--as` it removes every review checkout of that PR, uncommitted changes included; `tools/wt.sh review prune` clears any older than 7 days).
 
 ## 3. Mechanical checks
 
