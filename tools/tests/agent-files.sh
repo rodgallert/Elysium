@@ -75,8 +75,22 @@ check "#169-AC1 reviewer: lists Bash" has_tool .claude/agents/reviewer.md Bash
 check "#169-AC1 bookkeeper: lists Bash" has_tool .claude/agents/bookkeeper.md Bash
 check "#169-AC1 the reviewer runs on a stronger model than the engineer (opus, not sonnet)" bash -c '[ "$(cat .claude/agents/reviewer.md | grep -m1 "^model: ")" = "model: opus" ] && [ "$(grep -m1 "^model: " .claude/agents/engineer.md)" != "model: opus" ]'
 
-# #169-AC1.1: no private names, paths or accounts; #169-AC2.2: no attribution wording, the Plain project text wording stays in CLAUDE.md
-check "#169-AC1.1 no persona, profile, private path, account or remote in .claude/agents" bash -c '! grep -rniE "persona|profile|meetings/|CLAUDE\.local|rodgallert|gambiarrista|git@github" .claude/agents'
+# #169-AC1.1: no private markers, paths or account commands in the agent files; names (accounts, people) are never written in a
+# tracked file, so they come from an optional untracked list, one per line, that is also read for Docs/ai-workflow.md
+names_file="tools/tests/.private-names"
+check "#169-AC1.1 no persona, profile, private path, remote or account command in .claude/agents" bash -c '! grep -rniE "persona|profile|meetings/|CLAUDE\.local|git@github|gh auth token --user|/home/|/Users/" .claude/agents'
+check "#169-AC1.1 the same markers are absent from Docs/ai-workflow.md" bash -c '! grep -niE "persona|profile|meetings/team|CLAUDE\.local|git@github|gh auth token --user|/home/|/Users/" Docs/ai-workflow.md'
+check "#169-AC1.1 the names list is ignored by git, so it cannot be committed" git check-ignore -q "$names_file"
+check "#169-AC1.1 Docs/ai-workflow.md names the path of the names list" grep -qF "$names_file" Docs/ai-workflow.md
+if filter_gate "#169-AC1.1 no name from the untracked names list appears in the tracked files of this ticket"; then
+    if [ -f "$names_file" ]; then
+        if grep -rniFf "$names_file" .claude/agents Docs/ai-workflow.md .claude/settings.json tools/hooks tools/tests/agent-files.sh tools/tests/guard-hook.sh >/dev/null; then
+            failed=$((failed + 1)); echo "FAIL: #169-AC1.1 a name from $names_file appears in a tracked file"
+        else pass=$((pass + 1)); fi
+    else
+        echo "skipped: #169-AC1.1 names check ($names_file not found; copy your list there to run it)"
+    fi
+fi
 check "#169-AC2.2 no 'Generated with' in .claude/agents" bash -c '! grep -rn "Generated with" .claude/agents'
 check "#169-AC2.2 no 'Plain project text' wording in .claude/agents" bash -c '! grep -rn "Plain project text" .claude/agents'
 check "#169-AC2 no token command naming an account" bash -c '! grep -rnE "gh auth (token|switch|login)" .claude/agents'
@@ -95,7 +109,12 @@ for a in "${agents[@]}"; do
     check "#169-AC4 Docs/ai-workflow.md names the $a role" grep -qF -- "$a" Docs/ai-workflow.md
 done
 check "#169-AC3.8 Docs/ai-workflow.md says the hook is no security boundary" grep -qi 'not a security boundary' Docs/ai-workflow.md
-check "#169-AC4 Docs/ai-workflow.md names no persona, account or local path" bash -c '! grep -niE "persona|meetings/team|CLAUDE\.local|rodgallert|gambiarrista|git@github|/home/" Docs/ai-workflow.md'
+check "#169-AC1.8 Docs/ai-workflow.md says the read-only roles keep Bash and that read-only is a rule" grep -qiE 'keep .?Bash|still has .?Bash|Bash.{0,40}(can still|still) write' Docs/ai-workflow.md
+check "#169-AC1.8 Docs/ai-workflow.md no longer claims the list is the limit" bash -c '! grep -qi "has no tool to do it" Docs/ai-workflow.md'
+check "#169-AC3.8 Docs/ai-workflow.md lists the hook limits (run time, disableAllHooks, other tools)" bash -c 'grep -q disableAllHooks Docs/ai-workflow.md && grep -qi "run time" Docs/ai-workflow.md && grep -qi "other tools" Docs/ai-workflow.md'
+check "#169-AC4 Docs/ai-workflow.md does not list the local commit-msg hook as a gate" bash -c '! grep -q "commit-msg" Docs/ai-workflow.md'
+check "#169-AC4 Docs/ai-workflow.md names the tracked attribution check (tools/pr.sh)" grep -q 'tools/pr.sh' Docs/ai-workflow.md
+check "#169-AC3 engineer: pushes with the explicit branch name" grep -qF 'git push -u origin <branch>' .claude/agents/engineer.md
 
 echo "$pass passed, $failed failed"
 filter_report "$pass" "$failed" || exit 1

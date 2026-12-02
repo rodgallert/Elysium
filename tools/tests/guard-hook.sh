@@ -22,11 +22,13 @@ for b in main feature release/api-1.0; do
     git -C "$d" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
 done
 
+git -C "$tmp/repo-feature" worktree add -q --detach "$tmp/repo-detached" 2>/dev/null
+
 rc=0 err=""
 # run_hook <command> [cwd]: feeds the hook the JSON a PreToolUse event for Bash carries
 run_hook() {
     local json
-    json="$(jq -n --arg c "$1" --arg d "${2:-$tmp/repo-feature}" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:$c}}')"
+    json="$(printf '%s' "$1" | jq -Rs --arg d "${2:-$tmp/repo-feature}" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:.}}')"
     err="$(printf '%s' "$json" | "$hook" 2>&1 >/dev/null)"
     rc=$?
 }
@@ -49,9 +51,10 @@ says() {
     if [ "$rc" -eq 2 ] && grep -qF -- "$3" <<<"$err"; then pass=$((pass + 1)); else fail "$1 (exit $rc, reason did not contain '$3')" "$err"; fi
 }
 check() {
-    filter_gate "$1" || return 0
+    local name="$1"
+    filter_gate "$name" || return 0
     shift
-    if "$@" >/dev/null 2>&1; then pass=$((pass + 1)); else fail "${*:0:1}"; fi
+    if "$@" >/dev/null 2>&1; then pass=$((pass + 1)); else fail "$name"; fi
 }
 
 command -v jq >/dev/null || { echo "jq is required to run this suite"; exit 1; }
@@ -96,7 +99,7 @@ says "#169-AC3.10 the reason for a force-push names the rule" 'git push -f origi
 
 # --- merging pull requests
 for cmd in 'gh pr merge 12' 'gh pr merge 12 --squash' 'gh pr merge --auto' 'gh -R o/r pr merge 3' 'gh pr merge 3 -R o/r' \
-    'gh api -X PUT repos/o/r/pulls/12/merge' 'gh api repos/o/r/pulls/12/merge -X PUT' 'gh api /repos/o/r/pulls/12/merge' \
+    'gh api -X PUT repos/o/r/pulls/12/merge' 'gh api repos/o/r/pulls/12/merge -X PUT' 'gh api --method=PUT /repos/o/r/pulls/12/merge' 'gh api -XPUT repos/o/r/pulls/12/merge' \
     'gh api graphql -f query=mutation{mergePullRequest(input:{pullRequestId:"x"}){clientMutationId}}'; do
     blocked "#169-AC3 merge: $cmd" "$cmd"
 done
@@ -106,6 +109,15 @@ passes "#169-AC3 gh pr checks passes" 'gh pr checks 12 --watch'
 passes "#169-AC3 gh pr create passes" 'gh pr create --title x --body y'
 passes "#169-AC3 gh api reading a pull request passes" 'gh api repos/o/r/pulls/12'
 passes "#169-AC3 gh api reading its comments passes" 'gh api repos/o/r/pulls/12/comments'
+passes "#169-AC3 gh api GET of the merge status passes" 'gh api repos/o/r/pulls/12/merge'
+passes "#169-AC3 gh api GET of an annotated tag (pr-review pinned actions step)" 'gh api repos/o/r/git/tags/abc123 --jq .object.sha'
+passes "#169-AC3 gh api GET of a ref" 'gh api repos/o/r/git/refs/heads/main'
+passes "#169-AC3 gh api GET of the releases" 'gh api repos/o/r/releases'
+passes "#169-AC3 gh api explicit GET of a ref" 'gh api -X GET repos/o/r/git/refs/tags/api-v1.2.3'
+passes "#169-AC3 gh api paginated read of contents" 'gh api --paginate repos/o/r/contents/Docs'
+passes "#169-AC3 gh api graphql query without a merge" 'gh api graphql -f query="query{viewer{login}}"'
+passes "#169-AC3 gh api writing a PR comment" 'gh api repos/o/r/issues/5/comments -f body=hello'
+passes "#169-AC3 gh api patching a PR" 'gh api -X PATCH repos/o/r/pulls/12 -f state=closed'
 passes "#169-AC3 gh issue comment mentioning merge passes" 'gh issue comment 5 --body ready'
 
 # --- release tags
@@ -152,6 +164,90 @@ passes "#169-AC3.1 git checkout of main is not a push" 'git checkout main'
 passes "#169-AC3.1 an empty command" ''
 passes "#169-AC3 other tools: ls" 'ls -la'
 passes "#169-AC3 other tools: dotnet test" 'dotnet test Prince/Prince.sln'
+
+# --- the forms found in the PR #170 reviews (#169-AC3.1)
+blocked "#169-AC3.1 cd to a main checkout, then push with no branch" 'cd /tmp/x && git push' "$tmp/repo-feature"
+blocked "#169-AC3.1 cd then push HEAD" 'cd /tmp/x && git push origin HEAD' "$tmp/repo-feature"
+blocked "#169-AC3.1 cd from a main session, bare push" 'cd /tmp/wt && git push' "$tmp/repo-main"
+blocked "#169-AC3.1 pushd then bare push" 'pushd /tmp/x; git push' "$tmp/repo-feature"
+blocked "#169-AC3.1 cd main && git push origin main" 'cd main && git push origin main'
+passes "#169-AC3.1 cd into a worktree, push the named branch" 'cd /tmp/wt && git push -u origin chore/x' "$tmp/repo-main"
+passes "#169-AC3.1 push -u with an explicit ticket branch from a main session" 'git push -u origin chore/track-agents' "$tmp/repo-main"
+blocked "#169-AC3.1 timeout prefix" 'timeout 120 git push origin main'
+blocked "#169-AC3.1 nice prefix" 'nice git push origin main'
+blocked "#169-AC3.1 if then" 'if git push origin main; then echo ok; fi'
+blocked "#169-AC3.1 while loop" 'while ! git push origin main; do sleep 1; done'
+blocked "#169-AC3.1 env -u prefix" 'env -u FOO git push origin main'
+blocked "#169-AC3.1 redirect prefix" '>/dev/null git push origin main'
+blocked "#169-AC3.1 bash here-string" 'bash <<< "git push origin main"'
+blocked "#169-AC3.1 sh here-string with a merge" "sh <<< 'gh pr merge 5'"
+blocked "#169-AC3.1 backslash-newline continuation" $'git push origin \\\nmain'
+blocked "#169-AC3.1 backslash-newline before the subcommand" $'git \\\npush origin main'
+blocked "#169-AC3.1 destination heads/main" 'git push origin feature:heads/main'
+blocked "#169-AC3.1 destination refs/heads/main with HEAD" 'git push origin HEAD:refs/heads/main'
+blocked "#169-AC3.1 destination heads/release" 'git push origin HEAD:heads/release/x'
+blocked "#169-AC3.1 the at-sign for HEAD on main" 'git push origin @' "$tmp/repo-main"
+blocked "#169-AC3.1 abbreviated --mirror" 'git push --mirr origin'
+blocked "#169-AC3.1 abbreviated --force-with-lease" 'git push --force-w origin feat/x'
+blocked "#169-AC3.1 abbreviated --force-if-includes" 'git push --force-i origin feat/x'
+blocked "#169-AC3.1 abbreviated --all" 'git push --al origin'
+blocked "#169-AC3.1 abbreviated --tags" 'git push --ta origin'
+blocked "#169-AC3.1 the Merges API" 'gh api -X POST repos/o/r/merges -f base=main -f head=x'
+blocked "#169-AC3.1 the Merges API with --field" 'gh api repos/o/r/merges --field base=main --field head=x'
+blocked "#169-AC3.1 the contents API on main" 'gh api -X PUT repos/o/r/contents/README.md -f branch=main -f message=m'
+blocked "#169-AC3.1 the refs API" 'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc'
+blocked "#169-AC3.1 creating a ref" 'gh api repos/o/r/git/refs -f ref=refs/tags/api-v1.0.0 -f sha=abc'
+blocked "#169-AC3.1 the releases API" 'gh api repos/o/r/releases -f tag_name=api-v1.0.0'
+blocked "#169-AC3.1 GraphQL mergeBranch" 'gh api graphql -f query="mutation{mergeBranch(input:{}){mergeCommit{oid}}}"'
+blocked "#169-AC3.1 GraphQL mergePullRequest in a file query" 'gh api graphql -F query=@m.graphql'
+blocked "#169-AC3.1 GraphQL query from stdin" 'gh api graphql --input m.json'
+blocked "#169-AC3.1 gh api with --input to the merge endpoint" 'gh api repos/o/r/pulls/1/merge --input body.json'
+blocked "#169-AC3.1 gh alias set" 'gh alias set m "pr merge"'
+blocked "#169-AC3.1 git alias on the command line" 'git -c alias.p=push p origin main'
+blocked "#169-AC3.1 git config alias" 'git config alias.p push'
+blocked "#169-AC3.1 push config through -c" 'git -c remote.origin.push=HEAD:main push origin'
+blocked "#169-AC3.1 push config through GIT_CONFIG" 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=HEAD:main git push origin'
+blocked "#169-AC3.1 refspec from a variable" 'B=main; git push origin $B'
+blocked "#169-AC3.1 refspec from a braced variable" 'git push origin HEAD:${B}'
+blocked "#169-AC3.1 refspec from a command substitution" 'git push origin $(echo main)'
+blocked "#169-AC3.1 brace expansion" 'git push origin {main,x}'
+blocked "#169-AC3.1 push with no destination from a detached HEAD" 'git push' "$tmp/repo-detached"
+blocked "#169-AC3.1 bare push on a release branch via git -C" 'git -C /tmp/x push'
+passes "#169-AC3.1 a heredoc body that quotes blocked commands" $'cat > body.md <<\'EOF\'\nRun `git push origin main` or gh pr merge 5\nEOF\ngit status'
+passes "#169-AC3.1 an unquoted heredoc body that quotes blocked commands" $'cat <<EOF\ngh pr merge 5 then git push -f origin main\nEOF'
+passes "#169-AC3.1 a dash heredoc with an indented terminator" $'cat <<-EOF\n\tgit push origin main\n\tEOF\nls'
+blocked "#169-AC3.1 a command after a heredoc is still scanned" $'cat <<EOF\nhello\nEOF\ngit push origin main'
+blocked "#169-AC3.1 a command on the heredoc start line is still scanned" $'git push origin main <<EOF\nx\nEOF'
+blocked "#169-AC3.1 a here-string is not a heredoc" 'cat <<< x; git push origin main'
+passes "#169-AC3.1 gh review posted from a body file" 'gh pr review 5 --comment --body-file /tmp/review.md'
+passes "#169-AC3.1 git merge is not gh merge" 'git merge --no-ff feat/x'
+passes "#169-AC3.1 gh pr create with a base" 'gh pr create --base main --title t --body b'
+passes "#169-AC3.2 a path named main in another command" 'ls main'
+passes "#169-AC3.2 mainline is not main" 'git push origin mainline'
+passes "#169-AC3.2 release/ words that are not pushes" 'git log release/api-1.0 --oneline'
+
+# --- size (#169-AC3.4)
+if filter_gate "#169-AC3.4 a command over 64 KB is blocked without scanning, with a message"; then
+    big="echo $(head -c 70000 /dev/zero | tr '\0' 'a')"
+    start="$(date +%s%N)"
+    run_hook "$big"
+    end="$(date +%s%N)"
+    if [ "$rc" -eq 2 ] && grep -q '64 KB' <<<"$err" && [ "$(wc -l <<<"$err")" -eq 1 ] && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 70 KB command (exit $rc, $(((end - start) / 1000000)) ms)" "$err"; fi
+fi
+if filter_gate "#169-AC3.4 a 1 MB command is blocked in under 1 s"; then
+    big="echo $(head -c 1000000 /dev/zero | tr '\0' 'a'); git push origin feat/x"
+    start="$(date +%s%N)"
+    run_hook "$big"
+    end="$(date +%s%N)"
+    if [ "$rc" -eq 2 ] && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 1 MB command (exit $rc, $(((end - start) / 1000000)) ms)"; fi
+fi
+if filter_gate "#169-AC3.4 a 60 KB command is still scanned in under 1 s"; then
+    big="echo $(head -c 60000 /dev/zero | tr '\0' 'a'); git push origin main"
+    start="$(date +%s%N)"
+    run_hook "$big"
+    end="$(date +%s%N)"
+    if [ "$rc" -eq 2 ] && grep -q 'main' <<<"$err" && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 60 KB command (exit $rc, $(((end - start) / 1000000)) ms)" "$err"; fi
+fi
 
 # --- malformed input fails closed (#169-AC3.1), missing jq (#169-AC3.6)
 bad() { # bad <name> <input>
