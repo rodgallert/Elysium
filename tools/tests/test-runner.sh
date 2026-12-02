@@ -317,7 +317,7 @@ test_ac2_every_suite_is_classified() {
 
 test_ac2_round2() {
     local start
-    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(check-compose-images ci-tools env-check file-storage-entrypoint pr-tools repo-settings test-runner ticket-tools wt-tools)"
+    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pr-tools repo-settings test-runner ticket-tools wt-tools)"
     check "#126-AC2.5 alone= is pinned" file_has_f_line "$runner" "alone=(edge)"
     check "#126-AC2 manual= is pinned" file_has_f_line "$runner" "manual=(compose-smoke proxy-resolve release-tools)"
     dir pass
