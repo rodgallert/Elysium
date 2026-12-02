@@ -149,9 +149,9 @@ api() {
             done
             cp "$q" query.txt
             if grep -q projectItems "$q"; then
-                jq -nc --arg s "$(cat "board/$number" 2>/dev/null)" --arg o "$(cat "board-other-$number" 2>/dev/null)" --arg t "${ELYSIUM_PROJECT:-Elysium}" \
-                    '{data:{repository:{issue:{projectItems:{nodes:([if $o != "" then {project:{title:"Other"}, fieldValueByName:{name:$o}} else empty end,
-                        if $s != "" then {project:{title:$t}, fieldValueByName:{name:$s}} else empty end])}}}}}'
+                jq -nc --arg s "$(cat "board/$number" 2>/dev/null)" --arg o "$(cat "board-other-$number" 2>/dev/null)" --arg t "${ELYSIUM_PROJECT:-Elysium}" --arg me "${repo%/*}" \
+                    '{data:{repository:{issue:{projectItems:{nodes:([if $o != "" then {project:{title:$t, owner:{login:"stranger"}}, fieldValueByName:{name:$o}} else empty end,
+                        if $s != "" then {project:{title:$t, owner:{login:$me}}, fieldValueByName:{name:$s}} else empty end])}}}}}'
                 return 0
             fi
             if grep -q closedByPullRequestsReferences "$q"; then
@@ -220,7 +220,14 @@ api() {
             if [ "$method" = PATCH ]; then
                 if jq -e 'has("body")' "$input" >/dev/null; then
                     write body
+                    local was
+                    was=$(jq -j '.body // ""' "issue/$n.json")
                     setissue "$n" --slurpfile i "$input" '. * $i[0]'
+                    if [ ! -f "edits/$n.json" ]; then echo '[]' >"edits/$n.json"; fi
+                    if [ "$(jq length "edits/$n.json")" -eq 0 ]; then
+                        jq -nc --arg c "$(jq -r .created_at "issue/$n.json")" --arg d "$was" '[{createdAt:$c, diff:$d}]' >"edits/$n.json"
+                    fi
+                    jq -c --arg c "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile i "$input" '[{createdAt:$c, diff:$i[0].body}] + .' "edits/$n.json" >"edits/$n.tmp" && mv "edits/$n.tmp" "edits/$n.json"
                     local bw=$(($(cat "bodywrites.$n" 2>/dev/null || echo 0) + 1))
                     echo "$bw" >"bodywrites.$n"
                     # another editor's write lands right after ours
@@ -361,7 +368,10 @@ case "$1" in
     api) out=$(api "$@") || exit $? ;;
     project)
         case "$2" in
-            list) out=$(jq -nc --arg t "${ELYSIUM_PROJECT:-Elysium}" '{projects:[{title:$t,number:1}]}' | jq -r "${joined#*--jq }") ;;
+            list)
+                out=$(jq -nc --arg t "${ELYSIUM_PROJECT:-Elysium}" '{projects:[{title:$t,number:1}]}')
+                case "$joined" in *--jq*) out=$(jq -r "${joined#*--jq }" <<<"$out") ;; esac
+                ;;
             view) out="PVT_1" ;;
             field-list)
                 out=$(jq -n --arg s "$statuses" '{fields:[{name:"Status",id:"F1",options:($s|split("|")|map({name:., id:("opt-" + (. | gsub(" ";"-")))}))}]}' | jq -r "${joined#*--jq }")

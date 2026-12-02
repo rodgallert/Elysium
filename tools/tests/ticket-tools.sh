@@ -1124,8 +1124,8 @@ closes() {
 }
 set_board() { mkdir -p "$STUB_DIR/board"; echo "$2" >"$STUB_DIR/board/$1"; }
 put_closers() { echo "$2" >"$STUB_DIR/closers/$1.json"; }
-closer() { # <number> <merged> <base> <cross>
-    printf '{"number":%s,"merged":%s,"baseRefName":"%s","isCrossRepository":%s,"repository":{"nameWithOwner":"rodgallert/Elysium"}}' "$1" "$2" "$3" "$4"
+closer() { # <number> <merged> <base> <cross> [repository]
+    printf '{"number":%s,"merged":%s,"baseRefName":"%s","isCrossRepository":%s,"repository":{"nameWithOwner":"%s"}}' "$1" "$2" "$3" "$4" "${5:-rodgallert/Elysium}"
 }
 
 test_111_ac3_done() {
@@ -1146,7 +1146,7 @@ test_111_ac3_done() {
     check "#111-AC3.1 done with no merged closing PR: exit 1 naming the issue, nothing written" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "#36" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
 
     local bad
-    for bad in "$(closer 98 false main false)" "$(closer 98 true release/x-1.0 false)" "$(closer 98 true main true)"; do
+    for bad in "$(closer 98 false main false)" "$(closer 98 true release/x-1.0 false)" "$(closer 98 true main true)" "$(closer 98 true main false rodgallert/other-repo)"; do
         new_world
         mkdir -p "$STUB_DIR/closers"
         started_issue 36
@@ -1230,13 +1230,30 @@ test_111_ac3_ready() {
         check "#111-AC3.3 ready on an issue whose board Status is '$st' is refused, nothing written" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "In review" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
     done
 
-    # a Status in another project does not count; only the Elysium board's
+    # a project of the same title that another account owns does not count: only rodgallert's board does
     new_world
     started_issue 20
     put_issue_body_append 20 "PR: #9"
     echo "In review" >"$STUB_DIR/board-other-20"
     t ready 20
-    check "#111-AC3.8 an In review Status of another project is ignored: refused" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+    check "#111-AC3.8 an In review Status in a same-titled project of another owner is ignored: refused" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(all_writes)"' -eq 0 ]'
+
+    # and it does not hide the real one, even when it comes first
+    new_world
+    started_issue 20
+    put_issue_body_append 20 "PR: #9"
+    echo "Backlog" >"$STUB_DIR/board-other-20"
+    set_board 20 "In review"
+    t ready 20
+    check "#111-AC3.8 the owner's board is used when a same-titled project of another owner is listed first" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(board_of 20)"'" = "Ready to Merge" ]'
+
+    # a ready marker from a stranger does not count: the comment is still posted
+    new_world
+    started_issue 20
+    t review 20 9
+    put_comment 20 7003 $'Ready to merge: #9.\n\n<!-- ticket.sh:ready:9 -->' someone-else
+    t ready 20
+    check "#111-AC3.8 a stranger's ready marker comment is ignored: ready posts its own comment" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 2 ]'
 
     new_world
     started_issue 20
@@ -1442,6 +1459,20 @@ test_111_ac6() {
     t approve 20
     check "#111-AC6.3 approve moves it: exactly one Approved: line, last, the old link gone" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "^Approved: .*#issuecomment-6000$" && head -2 <<<"$1" | tail -1 | grep -qx ""' _ "$(body_of 20)"
 
+    t start 20
+    check "#111-AC6.3 start accepts the body after approve moved the line (the move is a bookkeeping edit, not a spec edit)" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes develop)"' -eq 1 ]'
+    check "#111-AC6.3 the history the stub kept holds approve's write as a revision" bash -c '[ "$(jq length "'"$STUB_DIR"'/edits/20.json")" -ge 2 ]'
+
+    # the #143 case from scratch: no hand-made history, the stub records the original and each write
+    new_world
+    printf -v b 'Epic: #62\nApproved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-1\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n\n## Out of scope\nNone.\n'
+    put_issue 20 "$b"
+    t approve 20
+    t start 20
+    check "#111-AC6.3 an Approved: line under Epic: (#143): approve, then start works" bash -c '[ '"$rc"' -eq 0 ]'
+    t review 20 9
+    check "#111-AC6.3 ... and a later bookkeeping edit does not demand re-approval either" rc_is 0
+
     # a body with an Approved: line at the end already, older than the spec edit: approve takes a new approval
     new_world
     printf -v b 'Epic: #62\n\n## Goal\nA goal.\n\n## Acceptance criteria\n1. **#20-AC1:** one\n\n## Out of scope\nNone.\n\nApproved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-5001\n'
@@ -1479,6 +1510,14 @@ Estimate: 3 points}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --a
     check "#111-AC6 approve without a number is a usage error (exit 2)" rc_is 2
 }
 
+test_111_board_title() {
+    new_world
+    started_issue 20
+    XENV=('ELYSIUM_PROJECT=The "Elysium" board')
+    t review 20 9
+    check "#111-AC1.9 a board title with a quote is looked up as text, not pasted into a jq filter" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(board_of 20)"'" = "In review" ]'
+}
+
 test_111_repo_env() {
     new_world
     file_body
@@ -1505,6 +1544,8 @@ test_111_docs() {
     check "#111-AC6 workflow.md names tools/ticket.sh approve" grep -qF "tools/ticket.sh approve" "$wf"
     check "#111-AC1 the skill documents --label" grep -qF -- "--label" "$skill"
     check "#111-AC3 the skill says ready comments Ready to merge" grep -qF "Ready to merge" "$skill"
+    check "#111-AC3.8 the skill no longer says done closes a hotfix PR's issue (done runs on the PR into main)" bash -c '! grep -q "never auto-close" "$1" && grep -q "hotfix.*main\|main.*hotfix" "$1"' _ "$skill"
+    check "#111-AC5 the idea paragraph asks for approval once" bash -c '! grep -q "ask for approval. Then ask for approval" "$1"' _ "$skill"
     check "#111-AC5 the skill says an idea is Backlog or stretch, never a committed sprint ticket" bash -c 'grep -qi "never a committed" "$1" && grep -q "needs-spec" "$1"' _ "$skill"
     check "#111-AC5 workflow.md (Specs and tests, Sprints) says an idea is Backlog or stretch, never committed" bash -c '[ "$(grep -ci "needs-spec" "$1")" -ge 2 ] && grep -qi "never a committed" "$1"' _ "$wf"
 }
@@ -1515,7 +1556,7 @@ for fn in test_ac1 test_ac1_1_inputs test_ac1_2_boundaries test_ac1_6_account te
     test_ac3_9_query test_ac4_review test_ac4_ready test_ac4_done test_ac4_file test_ac5_retries test_ac5_4_timeout \
     test_real_history test_trusted_comments test_linked_branch test_file_guards test_rate_limit_waits \
     test_ac5_5_isolation test_ac5_6_nth_call test_ac5_9_jq test_ac6_docs test_111_ac1 test_111_ac3_done \
-    test_111_ac3_done_pr_line test_111_ac3_ready test_111_ac3_branches test_111_ac4 test_111_ac5 test_111_ac6 test_111_repo_env test_111_docs test_lint; do
+    test_111_ac3_done_pr_line test_111_ac3_ready test_111_ac3_branches test_111_ac4 test_111_ac5 test_111_ac6 test_111_board_title test_111_repo_env test_111_docs test_lint; do
     echo "== $fn"
     filter_run "$fn"
 done
