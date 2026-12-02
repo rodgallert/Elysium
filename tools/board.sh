@@ -23,7 +23,7 @@ fi
 issue="$1"
 status="$2"
 
-number=$(gh project list --owner "$owner" --format json --jq ".projects[] | select(.title == \"$title\") | .number")
+number=$(gh project list --owner "$owner" --format json | jq -r --arg t "$title" '.projects[] | select(.title == $t) | .number')
 if [ -z "$number" ]; then
     echo "No project board titled \"$title\" for $owner" >&2
     exit 1

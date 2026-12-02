@@ -134,15 +134,12 @@ write_body() { # <n> <exact new body>
 # update is only seen afterwards. Each try (at most five, waiting 1, 2, 4 and 8 s between them):
 #   1. read the current body; 2. <xform> turns it into NEWBODY with its own line-level change, never a stale copy (it returns 1
 #   when the change is already there: nothing is written); 3. read the body once more, just before writing, and start over if it
-#   changed meanwhile; write NEWBODY; 4. read it back: <check> must find the change and every non-blank line of NEWBODY must
-#   still be there (lines others added are fine). EB_LINE names the line the change is about. Leaves the last read in BODY.
+#   changed meanwhile; write NEWBODY; 4. read it back: <check> must find the change. That is all step 4 can
+#   guarantee: a later writer that kept our line but dropped someone else's is that someone's to notice, and a lost update of ours
+#   shows as a missing change and is redone from step 1 on the body as it now is. EB_LINE names the line the change is about.
+#   Leaves the last read in BODY.
 EB_LINE=""
 EB_MAX=65536
-lines_kept() { # every non-blank line of NEWBODY is in BODY
-    printf '%s' "$NEWBODY" | tr -d '\r' | grep -v '^[[:space:]]*$' >"$tmp/kept.want"
-    printf '%s' "$BODY" | tr -d '\r' >"$tmp/kept.have"
-    ! grep -vxFf "$tmp/kept.have" "$tmp/kept.want" >/dev/null
-}
 edit_body() {
     local n="$1" xform="$2" check="$3" try=1 base len
     local -a waits=(1 2 4 8)
@@ -156,7 +153,7 @@ edit_body() {
         if [ "$BODY" = "$base" ]; then
             write_body "$n" "$NEWBODY"
             read_issue "$n"
-            if "$check" && lines_kept; then return 0; fi
+            if "$check"; then return 0; fi
         fi
         [ "$try" -lt 5 ] || die "cannot keep the line '$EB_LINE' in the body of #$n after 5 tries: another editor keeps overwriting it; the body is left as they wrote it"
         "$TICKET_SLEEP" "${waits[$((try - 1))]}"
@@ -290,9 +287,10 @@ spec_gate() {
     jq -e 'all(.[]; (.diff | type) == "string")' <<<"$EDITS" >/dev/null || die "edit history unreadable (a revision has no text)"
     # Each node's diff is the whole body of that revision, newest first, the last node being the original text. A revision
     # is a spec edit when its text differs from the next older one's after taking away the bookkeeping lines: Epic: and
-    # Estimate: at the top, Approved:, Branch: and PR: at the end (so a PR: line inside a spec section is not exempt).
+    # Estimate: at the top, Approved:, Branch: and PR: at the end (so a PR: line inside a spec section is not exempt); an Approved: line anywhere is bookkeeping too, so moving it with approve is no spec edit.
     spec_edits="$(jq -r 'def blank: test("^[[:space:]]*$");
         def spec: gsub("\r"; "") | split("\n")
+            | map(select(test("^Approved: ") | not))
             | until(length == 0 or ((.[0] | (test("^(Epic|Estimate): ") or blank)) | not); .[1:])
             | until(length == 0 or ((.[-1] | (test("^(Approved|Branch|PR): ") or blank)) | not); .[:-1]);
         . as $n | [range(0; length - 1) | select(($n[.].diff | spec) != ($n[. + 1].diff | spec)) | $n[.].createdAt] | .[]' <<<"$EDITS")"
@@ -468,13 +466,13 @@ cmd_review() {
 
 # board_status <n>: BOARD_STATUS, the Status of the issue on the Elysium board, read through the API ("" when it is not on it)
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones
-status_query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){projectItems(first:20){nodes{project{title} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}'
+status_query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){projectItems(first:20){nodes{project{title owner{... on User{login} ... on Organization{login}}} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}'
 BOARD_STATUS=""
 board_status() {
     printf '%s' "$status_query" >"$tmp/status.graphql"
     must "read the board status of #$1" gh api graphql -F "query=@$tmp/status.graphql" -f owner="${repo%/*}" -f name="${repo#*/}" -F "number=$1"
     jq -e '.data.repository.issue.projectItems.nodes | type == "array"' <<<"$GH_OUT" >/dev/null 2>&1 || die "the board status of #$1 is unreadable (unexpected answer)"
-    BOARD_STATUS="$(jq -r --arg t "$project_title" '[.data.repository.issue.projectItems.nodes[] | select(.project.title == $t) | .fieldValueByName.name // empty] | first // empty' <<<"$GH_OUT")"
+    BOARD_STATUS="$(jq -r --arg t "$project_title" --arg o "${repo%/*}" '[.data.repository.issue.projectItems.nodes[] | select(.project.title == $t and .project.owner.login == $o) | .fieldValueByName.name // empty] | first // empty' <<<"$GH_OUT")"
 }
 
 cmd_ready() {
