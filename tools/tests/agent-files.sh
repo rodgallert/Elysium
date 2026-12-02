@@ -115,6 +115,12 @@ check "#169-AC3.8 Docs/ai-workflow.md lists the hook limits (run time, disableAl
 check "#169-AC4 Docs/ai-workflow.md does not list the local commit-msg hook as a gate" bash -c '! grep -q "commit-msg" Docs/ai-workflow.md'
 check "#169-AC4 Docs/ai-workflow.md describes tools/pr.sh verdict as a local review helper, not a gate" grep -q 'pr.sh verdict' Docs/ai-workflow.md
 check "#169-AC4 Docs/ai-workflow.md does not list a PR body check as a gate" bash -c '! grep -q "refuses a pull request body" Docs/ai-workflow.md' 
+for a in reviewer docs-reviewer; do
+    check "#169-AC3.1 $a: review bodies are written as cat > <path> <<'MARKER' with nothing after the end marker" grep -qF "cat > <path> <<'EOF'" ".claude/agents/$a.md"
+done
+check "#169-AC3.8 Docs/ai-workflow.md says deleting a remote branch needs a person" grep -qi 'deleting a remote branch needs a person' Docs/ai-workflow.md
+check "#169-AC3.4 Docs/ai-workflow.md says a hook that times out does not block" grep -qi 'times out.*does not block\|does not block.*times out' Docs/ai-workflow.md
+check "#169-AC3.1 Docs/ai-workflow.md says reviewers write bodies in the one form that skips scanning" grep -qF "cat > <path> <<'EOF'" Docs/ai-workflow.md
 check "#169-AC3 engineer: pushes with the explicit branch name" grep -qF 'git push -u origin <branch>' .claude/agents/engineer.md
 
 echo "$pass passed, $failed failed"

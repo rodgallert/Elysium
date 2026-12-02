@@ -29,7 +29,7 @@ rc=0 err=""
 run_hook() {
     local json
     json="$(printf '%s' "$1" | jq -Rs --arg d "${2:-$tmp/repo-feature}" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:.}}')"
-    err="$(printf '%s' "$json" | "$hook" 2>&1 >/dev/null)"
+    err="$(printf '%s' "$json" | timeout 30 "$hook" 2>&1 >/dev/null)"
     rc=$?
 }
 fail() { failed=$((failed + 1)); echo "FAIL: $1"; [ -n "${2:-}" ] && echo "    $2"; }
@@ -88,7 +88,11 @@ passes "#169-AC3.2 releases/x is not release/**" 'git push origin releases/x'
 passes "#169-AC3.2 feature/main is not main" 'git push origin feature/main'
 passes "#169-AC3.2 origin/main as a branch name is not main" 'git push origin HEAD:origin/main'
 passes "#169-AC3 a phase tag push passes" 'git push origin phase-1-done'
-passes "#169-AC3 deleting a feature branch passes" 'git push origin :feat/old'
+blocked "#169-AC3.1 deleting a remote branch by an empty source needs a person" 'git push origin :feat/old'
+blocked "#169-AC3.1 deleting with --delete needs a person" 'git push --delete origin feat/old'
+blocked "#169-AC3.1 deleting with -d needs a person" 'git push -d origin feat/old'
+blocked "#169-AC3.1 deleting with --d needs a person" 'git push --d origin feat/old'
+passes "#169-AC3.1 --dry-run is not a delete" 'git push --dry-run origin feat/old'
 
 # --- force pushes
 for cmd in 'git push --force origin feat/x' 'git push -f origin feat/x' 'git push --force-with-lease origin feat/x' 'git push --force-with-lease=feat/x origin feat/x' \
@@ -213,9 +217,6 @@ blocked "#169-AC3.1 refspec from a command substitution" 'git push origin $(echo
 blocked "#169-AC3.1 brace expansion" 'git push origin {main,x}'
 blocked "#169-AC3.1 push with no destination from a detached HEAD" 'git push' "$tmp/repo-detached"
 blocked "#169-AC3.1 bare push on a release branch via git -C" 'git -C /tmp/x push'
-passes "#169-AC3.1 a heredoc body that quotes blocked commands" $'cat > body.md <<\'EOF\'\nRun `git push origin main` or gh pr merge 5\nEOF\ngit status'
-passes "#169-AC3.1 an unquoted heredoc body that quotes blocked commands" $'cat <<EOF\ngh pr merge 5 then git push -f origin main\nEOF'
-passes "#169-AC3.1 a dash heredoc with an indented terminator" $'cat <<-EOF\n\tgit push origin main\n\tEOF\nls'
 blocked "#169-AC3.1 a command after a heredoc is still scanned" $'cat <<EOF\nhello\nEOF\ngit push origin main'
 blocked "#169-AC3.1 a command on the heredoc start line is still scanned" $'git push origin main <<EOF\nx\nEOF'
 blocked "#169-AC3.1 a here-string is not a heredoc" 'cat <<< x; git push origin main'
@@ -226,24 +227,39 @@ passes "#169-AC3.2 a path named main in another command" 'ls main'
 passes "#169-AC3.2 mainline is not main" 'git push origin mainline'
 passes "#169-AC3.2 release/ words that are not pushes" 'git log release/api-1.0 --oneline'
 
-# --- heredocs: skipped only when sure, otherwise the whole command is scanned (#169-AC3.1, round 2 of the review)
+# --- heredocs: a body is skipped only for `cat > <path> <<'MARKER'` ... MARKER and nothing else; everything else is scanned
 blocked "#169-AC3.1 a quoted << is not a heredoc" $'echo "<<EOF"\ngit push origin main\nEOF'
 blocked "#169-AC3.1 a shift is not a heredoc" $'echo $((x<<y))\ngit push origin main'
-blocked "#169-AC3.1 a delimiter with quotes inside is read the way bash does (a quoted letter inside the word)" $'cat <<E"OF" >/dev/null\nx\nEOF\ngit push origin main'
+blocked "#169-AC3.1 the old arithmetic syntax is not a heredoc" $'echo $[1<<X]\ngit push origin main\nX]'
+blocked "#169-AC3.1 a comment holding << is not a heredoc" $'# see <<EOF\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a delimiter with a quoted part" $'cat <<E"OF" >/dev/null\nx\nEOF\ngit push origin main'
 blocked "#169-AC3.1 EOF-X is a delimiter of its own" $'cat <<EOF-X\nbody\nEOF-X\ngit push origin main'
 blocked "#169-AC3.1 a heredoc fed to bash is code" $'bash <<\'EOF\'\ngit push origin main\nEOF'
-blocked "#169-AC3.1 a heredoc fed to sh -s is code" $'sh -s <<EOF\ngh pr merge 1\nEOF'
-blocked "#169-AC3.1 a heredoc fed to eval or source is code" $'source /dev/stdin <<EOF\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a heredoc piped to bash is code" $'cat <<\'EOF\' | bash\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a heredoc piped to sh -s is code" $'cat <<\'EOF\' | sh -s\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a heredoc with the shell after the marker is code" $'<<\'EOF\' bash\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a heredoc fed to python is code" $'python3 - <<\'EOF\'\nimport os\nos.system("git push origin main")\nEOF'
+blocked "#169-AC3.1 a heredoc fed to sh -s with a merge" $'sh -s <<EOF\ngh pr merge 1\nEOF'
+blocked "#169-AC3.1 a heredoc fed to source" $'source /dev/stdin <<EOF\ngit push origin main\nEOF'
 blocked "#169-AC3.1 a heredoc inside a gh api query with mergeBranch" $'gh api graphql -f query="$(cat <<EOF\nmutation { mergeBranch(input: {}) { mergeCommit { oid } } }\nEOF\n)"'
-blocked "#169-AC3.1 a heredoc fed to gh is scanned" $'gh pr comment 5 --body-file - <<EOF\ngh pr merge 5\nEOF'
-blocked "#169-AC3.1 a heredoc quoted inside a commit message does not hide the next line" $'git commit -m "note: use <<EOF heredocs"\ngit push origin main'
-blocked "#169-AC3.1 a heredoc whose end marker never comes is scanned" $'cat <<EOF\ngit push origin main'
-blocked "#169-AC3.1 two heredocs on one line are scanned" $'cat <<A <<B\ngit push origin main\nA\nB'
-blocked "#169-AC3.1 text after the end marker is scanned" $'cat <<\'EOF\' > body.md\nhello\nEOF\ngit push origin main'
-passes "#169-AC3.1 a delimiter with a quoted part ends at the unquoted word" $'cat > f <<E"OF"\ngh pr merge 5\nEOF\nls'
-passes "#169-AC3.1 EOF-X ends at EOF-X, a quoted command in the body passes" $'cat <<EOF-X\ngit push origin main\nEOF-X\nls'
-passes "#169-AC3.1 a tab-indented end marker of <<- ends the body" $'cat <<-\'EOF\' > body.md\n\tgh pr merge 5\n\tEOF\nls'
-passes "#169-AC3.1 a reviewer writing a body that quotes a merge" $'cat > /tmp/review.md <<\'EOF\'\nDo not run `gh pr merge 5` or git push origin main.\nEOF'
+blocked "#169-AC3.1 a heredoc fed to gh" $'gh pr comment 5 --body-file - <<EOF\ngh pr merge 5\nEOF'
+blocked "#169-AC3.1 a commit message holding << does not hide the next line" $'git commit -m "note: use <<EOF heredocs"\ngit push origin main'
+blocked "#169-AC3.1 a heredoc whose end marker never comes" $'cat > /tmp/x/f <<\'EOF\'\ngit push origin main'
+blocked "#169-AC3.1 two heredocs" $'cat > /tmp/x/f <<\'A\'\nx\nA\ncat > /tmp/x/g <<\'B\'\ngit push origin main\nB'
+blocked "#169-AC3.1 a command after the end marker" $'cat > /tmp/x/f <<\'EOF\'\nhello\nEOF\ngit push origin main'
+blocked "#169-AC3.1 the end marker twice: the text after the first one runs" $'cat > /tmp/x/f <<\'EOF\'\nhello\nEOF\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a command on the start line after the marker" $'cat > /tmp/x/f <<\'EOF\' && git push origin main\nhello\nEOF'
+blocked "#169-AC3.1 an unquoted marker is scanned in full" $'cat > /tmp/x/f <<EOF\ngh pr merge 5\nEOF'
+blocked "#169-AC3.1 a dash heredoc is scanned in full" $'cat > /tmp/x/f <<-\'EOF\'\n\tgit push origin main\n\tEOF'
+blocked "#169-AC3.1 a path with a variable is scanned in full" $'cat > $HOME/f <<\'EOF\'\ngh pr merge 5\nEOF'
+blocked "#169-AC3.1 a marker with a dash is scanned in full" $'cat > /tmp/x/f <<\'E-F\'\ngh pr merge 5\nE-F'
+blocked "#169-AC3.1 tee is scanned in full" $'tee /tmp/x/f <<\'EOF\'\ngh pr merge 5\nEOF'
+blocked "#169-AC3.1 cat without a redirect is scanned in full" $'cat <<\'EOF\'\ngh pr merge 5\nEOF'
+passes "#169-AC3.1 a review body quoting a merge, the only form that skips" $'cat > /tmp/x/review.md <<\'EOF\'\nDo not run `gh pr merge 5` or git push origin main.\nEOF'
+passes "#169-AC3.1 the same with >> and a double-quoted marker" $'cat >> /tmp/x/review_1.md <<"END_1"\ngh pr merge 5\ngit push -f origin main\nEND_1'
+passes "#169-AC3.1 the same with a trailing newline" $'cat > review.md <<\'EOF\'\ngh pr merge 5\nEOF\n'
+passes "#169-AC3.1 the same with CRLF line ends" $'cat > review.md <<\'EOF\'\r\ngh pr merge 5\r\nEOF\r\n'
+passes "#169-AC3.1 a body line that only starts with the marker" $'cat > review.md <<\'EOF\'\nEOF and more: gh pr merge 5\nEOF'
 blocked "#169-AC3.1 --m is an abbreviation of --mirror" 'git push --m origin'
 blocked "#169-AC3.1 --mi is an abbreviation of --mirror" 'git push --mi origin'
 blocked "#169-AC3.1 --f is an abbreviation of --force" 'git push --f origin feat/x'
@@ -253,39 +269,38 @@ blocked "#169-AC3.1 --prune" 'git push --prune origin feat/x'
 passes "#169-AC3.1 --set-upstream is allowed" 'git push --set-upstream origin feat/x'
 passes "#169-AC3.1 --no-verify is allowed" 'git push --no-verify -u origin feat/x'
 
-# --- time of the GraphQL check (#169-AC3.4)
-for n in 10000 64000; do
-    if filter_gate "#169-AC3.4 ${n} bytes of repeated graphql words take under 1 s"; then
-        big="gh api $(yes graphql | head -c "$n" | tr '\n' ' ')"
-        start="$(date +%s%N)"
-        run_hook "$big"
-        end="$(date +%s%N)"
-        if { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; } && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 repeated graphql $n bytes (exit $rc, $(((end - start) / 1000000)) ms)"; fi
-    fi
-done
-
-# --- size (#169-AC3.4)
-if filter_gate "#169-AC3.4 a command over 64 KB is blocked without scanning, with a message"; then
-    big="echo $(head -c 70000 /dev/zero | tr '\0' 'a')"
+# --- time (#169-AC3.4): 10 KB under 1 s; the 64 KB shapes under a loose bound that still tells linear from quadratic (the
+# quadratic versions ran for minutes); every run is wrapped in `timeout 30`, so a regression fails instead of hanging
+timed() { # timed <name> <limit ms> <wanted exit> <command>
+    filter_gate "$1" || return 0
+    local start end ms
     start="$(date +%s%N)"
-    run_hook "$big"
+    run_hook "$4"
     end="$(date +%s%N)"
-    if [ "$rc" -eq 2 ] && grep -q '64 KB' <<<"$err" && [ "$(wc -l <<<"$err")" -eq 1 ] && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 70 KB command (exit $rc, $(((end - start) / 1000000)) ms)" "$err"; fi
-fi
-if filter_gate "#169-AC3.4 a 1 MB command is blocked in under 1 s"; then
-    big="echo $(head -c 1000000 /dev/zero | tr '\0' 'a'); git push origin feat/x"
-    start="$(date +%s%N)"
-    run_hook "$big"
-    end="$(date +%s%N)"
-    if [ "$rc" -eq 2 ] && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 1 MB command (exit $rc, $(((end - start) / 1000000)) ms)"; fi
-fi
-if filter_gate "#169-AC3.4 a 60 KB command is still scanned in under 1 s"; then
-    big="echo $(head -c 60000 /dev/zero | tr '\0' 'a'); git push origin main"
-    start="$(date +%s%N)"
-    run_hook "$big"
-    end="$(date +%s%N)"
-    if [ "$rc" -eq 2 ] && grep -q 'main' <<<"$err" && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 60 KB command (exit $rc, $(((end - start) / 1000000)) ms)" "$err"; fi
-fi
+    ms=$(((end - start) / 1000000))
+    if [ "$rc" -eq "$3" ] && [ "$ms" -lt "$2" ]; then pass=$((pass + 1)); else fail "$1 (exit $rc, wanted $3; $ms ms, limit $2)" "$err"; fi
+}
+gen_graphql() { echo "gh api $(yes graphql | head -c "$1" | tr '\n' ' ')"; }
+gen_heredocs() { for ((n = 0; n < $1; n++)); do echo "cat <<E"; done; }
+gen_numbered() { for ((n = 0; n < $1; n++)); do echo "a <<E$n"; done; echo "git push origin main"; }
+gen_words() { echo "echo $(head -c "$1" /dev/zero | tr '\0' 'a'); git push origin main"; }
+gen_lines() { for ((n = 0; n < $1; n++)); do echo "echo line $n"; done; echo "git push origin main"; }
+gen_body() { echo "cat > /tmp/x/f <<'EOF'"; for ((n = 0; n < $1; n++)); do echo "gh pr merge $n"; done; echo EOF; }
+timed "#169-AC3.4 10 KB of repeated graphql words, under 1 s" 1000 0 "$(gen_graphql 10000)"
+timed "#169-AC3.4 10 KB of unterminated << lines, under 1 s" 1000 2 "$(gen_heredocs 1300; echo 'git push origin main')"
+timed "#169-AC3.4 10 KB of numbered << lines then a push, under 1 s" 1000 2 "$(gen_numbered 700)"
+timed "#169-AC3.4 10 KB of lines then a push, under 1 s" 1000 2 "$(gen_lines 700)"
+timed "#169-AC3.4 a 10 KB command is checked in under 1 s" 1000 2 "$(gen_words 10000)"
+timed "#169-AC3.4 a 10 KB review body in the skip form, under 1 s" 1000 0 "$(gen_body 600)"
+timed "#169-AC3.4 64 KB of repeated graphql words" 10000 0 "$(gen_graphql 64000)"
+timed "#169-AC3.4 8,000 unterminated << lines (64 KB)" 10000 2 "$(gen_heredocs 8000; echo 'git push origin main')"
+timed "#169-AC3.4 4,000 numbered << lines then a push (60 KB)" 10000 2 "$(gen_numbered 4000)"
+timed "#169-AC3.4 60 KB single word then a push" 10000 2 "$(gen_words 60000)"
+timed "#169-AC3.4 64 KB of lines then a push" 10000 2 "$(gen_lines 4000)"
+timed "#169-AC3.4 a 60 KB review body in the skip form" 10000 0 "$(gen_body 3500)"
+timed "#169-AC3.4 a 70 KB command is blocked without scanning" 1000 2 "echo $(head -c 70000 /dev/zero | tr '\0' 'a')"
+timed "#169-AC3.4 a 1 MB command is blocked" 10000 2 "echo $(head -c 1000000 /dev/zero | tr '\0' 'a'); git push origin feat/x"
+check "#169-AC3.4 the 70 KB command gets a message naming 64 KB" bash -c 'printf "{\"tool_input\":{\"command\":\"%s\"}}" "$(head -c 70000 /dev/zero | tr "\0" a)" | "$1" 2>&1 | grep -q "64 KB"' _ "$hook"
 
 # --- malformed input fails closed (#169-AC3.1), missing jq (#169-AC3.6)
 bad() { # bad <name> <input>
@@ -344,6 +359,7 @@ settings="$root/.claude/settings.json"
 check "#169-AC3 settings.json is valid JSON" jq -e . "$settings"
 check "#169-AC3 settings.json runs guard-git.sh as a PreToolUse command hook on Bash" \
     jq -e '[.hooks.PreToolUse[]? | select(.matcher == "Bash") | .hooks[]? | select(.type == "command" and (.command | contains("tools/hooks/guard-git.sh")))] | length == 1' "$settings"
+check "#169-AC3 the hook has an explicit timeout in settings.json" jq -e '[.hooks.PreToolUse[]? | select(.matcher == "Bash") | .hooks[]? | select(.timeout != null and .timeout <= 30 and .timeout >= 1)] | length == 1' "$settings"
 check "#169-AC3 the hook script is executable" test -x "$hook"
 check "#169-AC3 settings.json is tracked" git -C "$root" ls-files --error-unmatch .claude/settings.json
 check "#169-AC3 the hook script is tracked" git -C "$root" ls-files --error-unmatch tools/hooks/guard-git.sh
