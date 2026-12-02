@@ -7,7 +7,6 @@
 #   remove-after-delete  "worktree remove" deletes the target directory (not the registration) and fails
 #   remove-keep-dir      "worktree remove" drops the registration (the admin directory) and fails, leaving the directory
 #   remove-then-fail     "worktree remove" really removes the worktree, then reports a failure (a concurrent run's removal)
-#   pr-head-moved        ls-remote answers with another commit (the PR's head moved after the fetch)
 #   network              fetch, pull, push, ls-remote, clone and remote update fail
 set -u
 printf '%s\n' "$*" >>"$STUB_DIR/git.log"
@@ -90,10 +89,6 @@ case "${WT_GIT_FAIL:-}:$sub" in
                 exit 1
                 ;;
         esac
-        ;;
-    pr-head-moved:ls-remote)
-        printf '0123456789abcdef0123456789abcdef01234567\t%s\n' "${!#}"
-        exit 0
         ;;
     network:fetch | network:pull | network:push | network:ls-remote | network:clone)
         echo "fatal: stub: network is down" >&2

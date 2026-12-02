@@ -1297,8 +1297,8 @@ test_129_ac1_6_partial() {
     check "#129-AC1.6 a checkout that fails half way leaves no directory and no registration" bash -c '[ '"$rc"' -eq 1 ] && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ '"$(nwt)"' -eq 1 ]'
     check "#129-AC1.6 ... and no marker" bash -c '! ls "'"$RW"'"/*.marker >/dev/null 2>&1'
     check "#129-AC1.6 ... and no lock" no_review_locks
-    WT_GIT_FAIL=pr-head-moved w review add 7 "$PRSHA"
-    check "#129-AC1.6 a PR head that moved after the fetch is refused, naming the new head, nothing left" bash -c '[ '"$rc"' -eq 1 ] && grep -qF 0123456789abcdef0123456789abcdef01234567 <<<"$1" && [ ! -e "'"$(rev_dir 7 "$PRSHA")"'" ] && [ '"$(nwt)"' -eq 1 ]' _ "$err"
+    w review add 7 "$head0"
+    check "#129-AC1.6 a SHA that is not the PR's head (main's) is refused, naming the head; one fetch, no other network call" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "'"$PRSHA"'" <<<"$1" && [ "$(grep -cE "(^| )fetch( |$)" "'"$sd"'/git.log")" -eq 1 ] && ! grep -qE "(^| )ls-remote( |$)" "'"$sd"'/git.log"' _ "$err"
     w review add 7 "$PRSHA"
     check "#129-AC1.7 after the failures a plain run works" rc_is 0
 }
@@ -1366,6 +1366,8 @@ test_129_ac2_rm() {
     check "#129-AC2.8 a link inside a checkout is never followed: the outside targets are unchanged" bash -c '[ "$(cat "'"$work"'/outside-file")" = keep ] && [ -d "'"$work"'/home" ]'
     check "#129-AC2 another PR's checkout (PR 70) is untouched" detached_at "$(rev_dir 70 "$sha70")" "$sha70"
     check "#129-AC2 the markers of the removed checkouts are gone, PR 70's stays" bash -c '! ls "'"$RW"'"/elysium-review-7-*.marker >/dev/null 2>&1 && [ -f "'"$(marker_of "$(rev_dir 70 "$sha70")")"'" ]'
+    check "#129-AC2 rm also deletes the local ref add fetched for the PR" bash -c '! "'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-7 >/dev/null'
+    check "#129-AC2 ... and keeps PR 70's ref" bash -c '"'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-70 >/dev/null'
     w review rm 7
     check "#129-AC2.2 a PR with no checkout: exit 0, nothing to remove" bash -c '[ '"$rc"' -eq 0 ] && grep -qF "nothing to remove" <<<"$1"' _ "$out"
     check "#129-AC2.7 a second rm changes nothing else" test -d "$(rev_dir 70 "$sha70")"
@@ -1472,8 +1474,24 @@ test_129_ac2_4_prune() {
     kill "$alive" 2>/dev/null
     unlink "$repo/.git/wt-sh.review-9.lock"
     w review prune
+    check "#129-AC2 prune also deletes the ref of the PR it pruned, and keeps the others" bash -c '! "'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-8 >/dev/null && "'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-6 >/dev/null'
     check "#129-AC2.7 a second prune with nothing older exits 0 and keeps the rest" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$d6"'" ]'
     check "#129-AC2.4 prune's own lock is released" test ! -e "$RW/review.lock"
+}
+
+test_129_ac1_head() {
+    new_repo
+    review_env
+    pr_head 7
+    local old="$PRSHA" tree child
+    tree=$("$real_git" -C "$origin" rev-parse 'main^{tree}')
+    child=$("$real_git" -C "$origin" commit-tree -p "$old" -m child "$tree")
+    "$real_git" -C "$origin" update-ref refs/pull/7/head "$child"
+    w review add 7 "$old"
+    check "#129-AC1 an older commit of the PR is refused, naming the current head, nothing created" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "'"$child"'" <<<"$1" && [ '"$(nwt)"' -eq 1 ]' _ "$err"
+    check "#129-AC1 ... and the output shows no checkout path" test ! -d "$(rev_dir 7 "$old")"
+    w review add 7 "$child"
+    check "#129-AC1 the current head is accepted" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$(rev_dir 7 "$child")"'" ]'
 }
 
 # ---- #129-AC3: the docs ----------------------------------------------------------------------------------------------------
@@ -1502,7 +1520,7 @@ all_tests=(test_ac1_add test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state
     test_ac1_10_observability test_ac1_8_permissions test_ac2_clean test_ac2_2_boundaries test_ac2_3_state test_ac2_1_inputs test_ac2_5_concurrency \
     test_ac2_6_partial test_ac2_7_idempotence test_ac2_9_environment test_ac2_10_observability test_ac3_symlinks test_ac3_rm_symlinked_parents test_ac3_links_inside test_ac3_outside_and_unregistered \
     test_ac4_docs test_129_ac1_add test_129_ac1_1_inputs test_129_ac1_3_state test_129_ac1_5_concurrency test_129_ac1_6_partial \
-    test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
+    test_129_ac1_head test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
     test_129_ac2_4_prune test_129_ac3_docs test_lint)
 # with arguments, only those test functions run (while iterating on one fix)
 [ "$#" -eq 0 ] || all_tests=("$@")
