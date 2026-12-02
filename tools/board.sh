@@ -7,8 +7,8 @@ set -euo pipefail
 command -v jq >/dev/null || { echo "board.sh needs jq" >&2; exit 1; }
 
 owner="rodgallert"
-repo="rodgallert/Elysium"
-title="Elysium"
+repo="${ELYSIUM_REPO:-rodgallert/Elysium}"
+title="${ELYSIUM_PROJECT:-Elysium}"
 
 # gh stays logged in as another account for other repos, so use the Elysium owner's token without switching
 if [ -z "${GH_TOKEN:-}" ]; then

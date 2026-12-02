@@ -24,6 +24,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/gh-lib.sh"
 
 repo="$GH_LIB_REPO"
+project_title="${ELYSIUM_PROJECT:-Elysium}"
 types="feat fix docs refactor test chore ci perf build"
 # The query that reads an issue's body edit history (the only place GitHub keeps it); tests compare it with a fixture
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones
@@ -266,7 +267,7 @@ spec_gate() {
     local pos
     pos="$(approved_pos <<<"$BODY")"
     [ "${pos% *}" = "${pos#* }" ] || die "the Approved: line is on line ${pos% *} of the body, not the last line (line ${pos#* }): run tools/ticket.sh approve $n"
-    [[ "$approved" =~ ^https://github\.com/rodgallert/Elysium/issues/([1-9][0-9]{0,6})#issuecomment-([0-9]+)$ ]] ||
+    [[ "$approved" =~ ^https://github\.com/"$repo"/issues/([1-9][0-9]{0,6})#issuecomment-([0-9]+)$ ]] ||
         die "the Approved: line is not a link to a comment of this repository"
     [ "${BASH_REMATCH[1]}" = "$n" ] || die "the Approved: line points at another issue's comment (#${BASH_REMATCH[1]})"
     cid="${BASH_REMATCH[2]}"
@@ -316,22 +317,31 @@ slug_of() { # <title>: lower-case [a-z0-9-] only, without the Conventional Commi
     LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$s" | LC_ALL=C tr -c 'a-z0-9' '-' | LC_ALL=C tr -s '-' | sed -E 's/^-+//; s/-+$//'
 }
 
-# cut_slug <slug>: at most 40 characters, whole words (a single longer word is cut at 40); the slug is ASCII, so no character is split
+# cut_slug <slug> <max>: at most <max> characters, whole words (a single longer word is cut at <max>); the slug is ASCII, so no
+# character is split
 cut_slug() {
-    local slug="$1" out="" w
-    if [ "${#slug}" -le 40 ]; then printf '%s' "$slug"; return; fi
+    local slug="$1" max="$2" out="" w
+    if [ "${#slug}" -le "$max" ]; then printf '%s' "$slug"; return; fi
     local -a words
     IFS=- read -ra words <<<"$slug"
     for w in "${words[@]}"; do
         if [ -z "$out" ]; then
-            out="${w:0:40}"
-        elif [ $((${#out} + 1 + ${#w})) -le 40 ]; then
+            out="${w:0:max}"
+        elif [ $((${#out} + 1 + ${#w})) -le "$max" ]; then
             out="$out-$w"
         else
             break
         fi
     done
     printf '%s' "$out"
+}
+
+# branch_name <type> <prefix> <slug> <suffix>: <prefix><slug><suffix> of at most 40 characters in all (the slug is cut to fit); an
+# empty slug, or no room for one, gives <type>/issue-<n>
+branch_name() {
+    local max=$((40 - ${#2} - ${#4})) cut=""
+    if [ -n "$3" ] && [ "$max" -ge 1 ]; then cut="$(cut_slug "$3" "$max")"; fi
+    if [ -z "$cut" ]; then printf '%s/issue-%s%s' "$1" "$n" "$4"; else printf '%s%s%s' "$2" "$cut" "$4"; fi
 }
 
 branch_exists() { # <name>: uses gh_call's kinds, 404 meaning "no"
@@ -365,14 +375,14 @@ cmd_start() {
     if ! { grep -q '^## Acceptance criteria' <<<"$BODY" && grep -qE "#$n-AC[0-9]" <<<"$BODY"; }; then
         die "#$n has no acceptance criteria (a '## Acceptance criteria' section with #$n-AC<n> ids): the spec is not written yet"
     fi
-    local fresh=""
+    local fresh="" prefix="" fullslug=""
     if [ -z "$branch" ]; then
         fresh=1
         type="$(jq -r '[.labels[].name | select(startswith("type: ")) | ltrimstr("type: ")] | first // empty' <<<"$ISSUE")"
         [ -n "$type" ] || die "#$n has no 'type: <type>' label"
         [[ " $types hotfix " == *" $type "* ]] || die "#$n has an unknown type label 'type: $type'"
         title="$(jq -r .title <<<"$ISSUE")"
-        slug="$(cut_slug "$(slug_of "$title")")"
+        fullslug="$(slug_of "$title")"
         epic="$(trailer epic <<<"$BODY")"
         phase=""
         if [[ "$epic" =~ ^#([1-9][0-9]{0,6})$ ]]; then
@@ -382,13 +392,8 @@ cmd_start() {
                 die "$GH_MSG"
             fi
         fi
-        if [ -z "$slug" ]; then
-            branch="$type/issue-$n"
-        elif [ -n "$phase" ]; then
-            branch="$type/p$phase-$slug"
-        else
-            branch="$type/$slug"
-        fi
+        if [ -n "$phase" ]; then prefix="$type/p$phase-"; else prefix="$type/"; fi
+        branch="$(branch_name "$type" "$prefix" "$fullslug" "")"
         valid_branch "$branch" || die "the branch name $branch is not valid"
     fi
     local base="$branch" k=1 linked=""
@@ -407,8 +412,8 @@ cmd_start() {
             [ -n "$fresh" ] || die "branch $branch exists but is not linked to #$n"
             # a namesake of another ticket: the next free name (#111-AC3.7)
             k=$((k + 1))
-            [ "$k" -le 9 ] || die "the branch names $base to $base-9 are all taken"
-            branch="$base-$k"
+            [ "$k" -le 9 ] || die "the branch names $base to $base-9 (in the same form) are all taken"
+            branch="$(branch_name "$type" "$prefix" "$fullslug" "-$k")"
             continue
         fi
         GH_VERIFY=branch_verify gh_call "create branch $branch" gh issue develop "$n" -R "$repo" --base main --name "$branch" || die "$GH_MSG"
@@ -461,6 +466,17 @@ cmd_review() {
     say ok
 }
 
+# board_status <n>: BOARD_STATUS, the Status of the issue on the Elysium board, read through the API ("" when it is not on it)
+# shellcheck disable=SC2016 # GraphQL variables, not shell ones
+status_query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){projectItems(first:20){nodes{project{title} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}'
+BOARD_STATUS=""
+board_status() {
+    printf '%s' "$status_query" >"$tmp/status.graphql"
+    must "read the board status of #$1" gh api graphql -F "query=@$tmp/status.graphql" -f owner="${repo%/*}" -f name="${repo#*/}" -F "number=$1"
+    jq -e '.data.repository.issue.projectItems.nodes | type == "array"' <<<"$GH_OUT" >/dev/null 2>&1 || die "the board status of #$1 is unreadable (unexpected answer)"
+    BOARD_STATUS="$(jq -r --arg t "$project_title" '[.data.repository.issue.projectItems.nodes[] | select(.project.title == $t) | .fieldValueByName.name // empty] | first // empty' <<<"$GH_OUT")"
+}
+
 cmd_ready() {
     local n="$1" pr
     lock_issue "$n"
@@ -468,9 +484,13 @@ cmd_ready() {
     [ "$STATE" = open ] || die "#$n is $STATE: ready needs an open issue"
     pr="$(pr_number_of "$(trailer pr <<<"$BODY")")"
     [ -n "$pr" ] || die "#$n has no PR: line: run review first"
+    board_status "$n"
+    case "$BOARD_STATUS" in
+        "In review") board "$n" "Ready to Merge" ;;
+        "Ready to Merge") say "board: already Ready to Merge" ;; # an earlier run stopped before the comment
+        *) die "#$n is not In review (its board Status is '${BOARD_STATUS:-none}'): run review first" ;;
+    esac
     read_comments "$n"
-    has_marker "<!-- ticket.sh:review:$pr -->" || die "#$n is not In review (its review step for #$pr has not completed): run review first"
-    board "$n" "Ready to Merge"
     post_once "$n" "<!-- ticket.sh:ready:$pr -->" "Ready to merge: #$pr."
     say ok
 }
@@ -478,18 +498,13 @@ cmd_ready() {
 # the pull requests whose closing references name the issue (the only place GitHub keeps that link)
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones
 closers_query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:50,includeClosedPrs:true){nodes{number merged baseRefName isCrossRepository repository{nameWithOwner}}}}}}'
-FOUND_PR=""
-find_closing_pr() { # <n>: FOUND_PR, the one merged PR into main of this repository that closes the issue
-    local found count
+FOUND_PRS=""
+find_closing_prs() { # <n>: FOUND_PRS, the numbers (#n form, space separated) of the merged PRs into main of this repository that close the issue
     printf '%s' "$closers_query" >"$tmp/closers.graphql"
     must "read the pull requests closing #$1" gh api graphql -F "query=@$tmp/closers.graphql" -f owner="${repo%/*}" -f name="${repo#*/}" -F "number=$1"
     jq -e '.data.repository.issue.closedByPullRequestsReferences.nodes | type == "array"' <<<"$GH_OUT" >/dev/null 2>&1 || die "the pull requests closing #$1 are unreadable (unexpected answer)"
-    found="$(jq -r --arg r "$repo" '[.data.repository.issue.closedByPullRequestsReferences.nodes[]
+    FOUND_PRS="$(jq -r --arg r "$repo" '[.data.repository.issue.closedByPullRequestsReferences.nodes[]
         | select(.merged == true and .baseRefName == "main" and .isCrossRepository == false and .repository.nameWithOwner == $r) | .number] | unique | map("#" + tostring) | join(" ")' <<<"$GH_OUT")"
-    count="$(wc -w <<<"$found")"
-    [ "$count" -ge 1 ] || die "#$1 has no PR: line and no merged pull request into main closes it: nothing to mark as done"
-    [ "$count" -eq 1 ] || die "#$1 has no PR: line and more than one merged pull request closes it ($found): add the right PR: line by hand"
-    FOUND_PR="${found#\#}"
 }
 
 cmd_done() {
@@ -503,17 +518,23 @@ cmd_done() {
         say "already done: #$n"
         return 0
     fi
+    find_closing_prs "$n"
     if [ -z "$pr" ]; then
         # no PR: line: the issue may have been closed by another ticket's PR (#111-AC3)
-        find_closing_pr "$n"
-        pr="$FOUND_PR"
+        case "$(wc -w <<<"$FOUND_PRS")" in
+            0) die "#$n has no PR: line and no merged pull request into main closes it: nothing to mark as done" ;;
+            1) ;;
+            *) die "#$n has no PR: line and more than one merged pull request closes it ($FOUND_PRS): add the right PR: line by hand" ;;
+        esac
+        pr="${FOUND_PRS#\#}"
         say "pr: found #$pr (merged into main, closes #$n)"
         EB_LINE="PR: #$pr"
         edit_body "$n" x_add_line c_line
         say "pr: PR: #$pr added"
     else
-        must "read PR #$pr" gh api "repos/$repo/pulls/$pr"
-        [ "$(jq -r .merged <<<"$GH_OUT")" = true ] || die "PR #$pr is not merged: done needs a merged PR"
+        # the PR: line is held to the same rules: merged into main of this repository, with a closing reference naming the issue
+        [[ " $FOUND_PRS " == *" #$pr "* ]] || die "PR #$pr (the PR: line of #$n) is not a merged pull request into main of this repository whose closing reference names #$n: done needs one${FOUND_PRS:+ (found: $FOUND_PRS)}"
+        say "pr: PR #$pr is merged into main and closes #$n"
     fi
     board "$n" "Done"
     if [ "$STATE" = open ]; then
