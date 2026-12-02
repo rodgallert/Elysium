@@ -1494,6 +1494,60 @@ test_129_ac1_head() {
     check "#129-AC1 the current head is accepted" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$(rev_dir 7 "$child")"'" ]'
 }
 
+test_129_ac2_links_modes() {
+    # a link to a directory outside the root, inside a read-only checkout: the chmod step must not follow it (find -L would
+    # make the outside directory writable); with git's own removal failing, that step is the one that runs
+    local mode fault
+    for mode in rm prune; do
+        for fault in remove-keep-dir ""; do
+            new_repo
+            review_env
+            pr_head 7
+            w review add 7 "$PRSHA"
+            local d outside="$work/outside$n"
+            d=$(rev_dir 7 "$PRSHA")
+            mkdir -p "$outside/sub"
+            echo keep >"$outside/sub/f"
+            chmod 500 "$outside/sub" "$outside"
+            ln -s "$outside" "$d/link-out"
+            chmod -R a-w "$d" 2>/dev/null
+            if [ "$mode" = rm ]; then
+                WT_GIT_FAIL="$fault" w review rm 7
+            else
+                set_marker "$d" 9
+                WT_GIT_FAIL="$fault" w review prune
+            fi
+            check "#129-AC2.8 [$mode${fault:+, git removal fails}] a read-only checkout with a link to a 500 directory is removed" bash -c '[ ! -e "'"$d"'" ]'
+            check "#129-AC2.8 [$mode${fault:+, git removal fails}] the directory behind the link keeps its mode (never chmodded through the link)" bash -c '[ "$(find "'"$outside"'" -maxdepth 0 -printf %m)" = 500 ] && [ "$(find "'"$outside"'/sub" -maxdepth 0 -printf %m)" = 500 ] && [ "$(cat "'"$outside"'/sub/f")" = keep ]'
+            chmod -R u+rwx "$outside"
+        done
+    done
+}
+
+test_129_ac1_5_lock_order() {
+    # review.lock is taken before the per-name lock: while the per-name lock is held by someone else, add already holds review.lock
+    new_repo
+    review_env
+    pr_head 7
+    sleep 30 &
+    local holder=$! i
+    mkdir -p "$RW"
+    chmod 700 "$RW"
+    echo "$holder" >"$repo/.git/wt-sh.review-7.lock"
+    (runw "$work/c1" review add 7 "$PRSHA") &
+    local runner=$!
+    for i in $(seq 1 50); do
+        [ -s "$RW/review.lock" ] && break
+        sleep 0.1
+    done
+    check "#129-AC1.5 add holds review.lock while it waits for the per-name lock" test -s "$RW/review.lock"
+    unlink "$repo/.git/wt-sh.review-7.lock"
+    wait "$runner"
+    kill "$holder" 2>/dev/null
+    check "#129-AC1.5 ... and goes on once the per-name lock is free" bash -c '[ "$(cat "'"$work"'/c1.rc")" = 0 ] && [ -d "'"$(rev_dir 7 "$PRSHA")"'" ]'
+    check "#129-AC1.5 ... releasing both locks" no_review_locks
+}
+
 # ---- #129-AC3: the docs ----------------------------------------------------------------------------------------------------
 
 test_129_ac3_docs() {
@@ -1521,7 +1575,7 @@ all_tests=(test_ac1_add test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state
     test_ac2_6_partial test_ac2_7_idempotence test_ac2_9_environment test_ac2_10_observability test_ac3_symlinks test_ac3_rm_symlinked_parents test_ac3_links_inside test_ac3_outside_and_unregistered \
     test_ac4_docs test_129_ac1_add test_129_ac1_1_inputs test_129_ac1_3_state test_129_ac1_5_concurrency test_129_ac1_6_partial \
     test_129_ac1_head test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
-    test_129_ac2_4_prune test_129_ac3_docs test_lint)
+    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_ac3_docs test_lint)
 # with arguments, only those test functions run (while iterating on one fix)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
