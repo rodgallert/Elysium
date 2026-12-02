@@ -226,6 +226,44 @@ passes "#169-AC3.2 a path named main in another command" 'ls main'
 passes "#169-AC3.2 mainline is not main" 'git push origin mainline'
 passes "#169-AC3.2 release/ words that are not pushes" 'git log release/api-1.0 --oneline'
 
+# --- heredocs: skipped only when sure, otherwise the whole command is scanned (#169-AC3.1, round 2 of the review)
+blocked "#169-AC3.1 a quoted << is not a heredoc" $'echo "<<EOF"\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a shift is not a heredoc" $'echo $((x<<y))\ngit push origin main'
+blocked "#169-AC3.1 a delimiter with quotes inside is read the way bash does (E\\"OF\\" is EOF)" $'cat <<E"OF" >/dev/null\nx\nEOF\ngit push origin main'
+blocked "#169-AC3.1 EOF-X is a delimiter of its own" $'cat <<EOF-X\nbody\nEOF-X\ngit push origin main'
+blocked "#169-AC3.1 a heredoc fed to bash is code" $'bash <<\'EOF\'\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a heredoc fed to sh -s is code" $'sh -s <<EOF\ngh pr merge 1\nEOF'
+blocked "#169-AC3.1 a heredoc fed to eval or source is code" $'source /dev/stdin <<EOF\ngit push origin main\nEOF'
+blocked "#169-AC3.1 a heredoc inside a gh api query with mergeBranch" $'gh api graphql -f query="$(cat <<EOF\nmutation { mergeBranch(input: {}) { mergeCommit { oid } } }\nEOF\n)"'
+blocked "#169-AC3.1 a heredoc fed to gh is scanned" $'gh pr comment 5 --body-file - <<EOF\ngh pr merge 5\nEOF'
+blocked "#169-AC3.1 a heredoc quoted inside a commit message does not hide the next line" $'git commit -m "note: use <<EOF heredocs"\ngit push origin main'
+blocked "#169-AC3.1 a heredoc whose end marker never comes is scanned" $'cat <<EOF\ngit push origin main'
+blocked "#169-AC3.1 two heredocs on one line are scanned" $'cat <<A <<B\ngit push origin main\nA\nB'
+blocked "#169-AC3.1 text after the end marker is scanned" $'cat <<\'EOF\' > body.md\nhello\nEOF\ngit push origin main'
+passes "#169-AC3.1 the delimiter E\\"OF\\" ends at EOF" $'cat > f <<E"OF"\ngh pr merge 5\nEOF\nls'
+passes "#169-AC3.1 EOF-X ends at EOF-X, a quoted command in the body passes" $'cat <<EOF-X\ngit push origin main\nEOF-X\nls'
+passes "#169-AC3.1 a tab-indented end marker of <<- ends the body" $'cat <<-\'EOF\' > body.md\n\tgh pr merge 5\n\tEOF\nls'
+passes "#169-AC3.1 a reviewer writing a body that quotes a merge" $'cat > /tmp/review.md <<\'EOF\'\nDo not run `gh pr merge 5` or git push origin main.\nEOF'
+blocked "#169-AC3.1 --m is an abbreviation of --mirror" 'git push --m origin'
+blocked "#169-AC3.1 --mi is an abbreviation of --mirror" 'git push --mi origin'
+blocked "#169-AC3.1 --f is an abbreviation of --force" 'git push --f origin feat/x'
+blocked "#169-AC3.1 --fo is an abbreviation of --force" 'git push --fo origin feat/x'
+blocked "#169-AC3.1 --d is an abbreviation of --delete" 'git push --d origin feat/x'
+blocked "#169-AC3.1 --prune" 'git push --prune origin feat/x'
+passes "#169-AC3.1 --set-upstream is allowed" 'git push --set-upstream origin feat/x'
+passes "#169-AC3.1 --no-verify is allowed" 'git push --no-verify -u origin feat/x'
+
+# --- time of the GraphQL check (#169-AC3.4)
+for n in 10000 64000; do
+    if filter_gate "#169-AC3.4 ${n} bytes of repeated graphql words take under 1 s"; then
+        big="gh api $(yes graphql | head -c "$n" | tr '\n' ' ')"
+        start="$(date +%s%N)"
+        run_hook "$big"
+        end="$(date +%s%N)"
+        if { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; } && [ $(((end - start) / 1000000)) -lt 1000 ]; then pass=$((pass + 1)); else fail "#169-AC3.4 repeated graphql $n bytes (exit $rc, $(((end - start) / 1000000)) ms)"; fi
+    fi
+done
+
 # --- size (#169-AC3.4)
 if filter_gate "#169-AC3.4 a command over 64 KB is blocked without scanning, with a message"; then
     big="echo $(head -c 70000 /dev/zero | tr '\0' 'a')"

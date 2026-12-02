@@ -113,7 +113,8 @@ check "#169-AC1.8 Docs/ai-workflow.md says the read-only roles keep Bash and tha
 check "#169-AC1.8 Docs/ai-workflow.md no longer claims the list is the limit" bash -c '! grep -qi "has no tool to do it" Docs/ai-workflow.md'
 check "#169-AC3.8 Docs/ai-workflow.md lists the hook limits (run time, disableAllHooks, other tools)" bash -c 'grep -q disableAllHooks Docs/ai-workflow.md && grep -qi "run time" Docs/ai-workflow.md && grep -qi "other tools" Docs/ai-workflow.md'
 check "#169-AC4 Docs/ai-workflow.md does not list the local commit-msg hook as a gate" bash -c '! grep -q "commit-msg" Docs/ai-workflow.md'
-check "#169-AC4 Docs/ai-workflow.md names the tracked attribution check (tools/pr.sh)" grep -q 'tools/pr.sh' Docs/ai-workflow.md
+check "#169-AC4 Docs/ai-workflow.md describes tools/pr.sh verdict as a local review helper, not a gate" grep -q 'pr.sh verdict' Docs/ai-workflow.md
+check "#169-AC4 Docs/ai-workflow.md does not list a PR body check as a gate" bash -c '! grep -q "refuses a pull request body" Docs/ai-workflow.md' 
 check "#169-AC3 engineer: pushes with the explicit branch name" grep -qF 'git push -u origin <branch>' .claude/agents/engineer.md
 
 echo "$pass passed, $failed failed"
