@@ -1657,7 +1657,7 @@ test_168_ac1_5_repeat() {
         cmd=add
         if [ $((round % 2)) -eq 0 ]; then
             plain_wt feat/q
-            cmd=rm
+            cmd="rm"
         fi
         pids=()
         for k in $(seq 1 12); do
@@ -1697,20 +1697,20 @@ test_168_ac1_2_waits() {
     BG_PIDS=()
     t0=$(date +%s)
     # 1: a lock that vanishes between the failed create and the read, on every one of the 100 tries
-    new_repo; g branch feat/v; V_REPO="$repo"; V_SD="$sd"
+    new_repo; g branch feat/v; V_REPO="$repo"
     WT_LOCK_STUB=vanish bg_run v add feat/v
     # 2: the same for the review lock
-    new_repo; review_env; pr_head 7; R_REPO="$repo"; R_RW="$RW"; R_SHA="$PRSHA"
-    mkdir -p "$RW"; chmod 700 "$RW"
-    WT_LOCK_STUB=vanish bg_run r review add 7 "$PRSHA"
+    new_repo; pr_head 7; R_RW="$work/xdg-r$n/elysium-reviews"
+    mkdir -p "$R_RW"; chmod 700 "$R_RW"
+    W_XDG="$work/xdg-r$n" WT_LOCK_STUB=vanish bg_run r review add 7 "$PRSHA"
     # 3: empty reads of different holders, each followed by a vanished lock: they never add up to "is empty"
-    new_repo; g branch feat/f; F_REPO="$repo"
+    new_repo; g branch feat/f
     WT_LOCK_STUB=flaky bg_run f add feat/f
     # 4: a review lock that stays unreadable
-    new_repo; review_env; pr_head 8; U_RW="$RW"; U_REPO="$repo"; U_SHA="$PRSHA"
-    mkdir -p "$RW"; chmod 700 "$RW"
-    echo 1 >"$RW/review.lock"; chmod 000 "$RW/review.lock"
-    bg_run u review add 8 "$PRSHA"
+    new_repo; pr_head 8; U_RW="$work/xdg-u$n/elysium-reviews"
+    mkdir -p "$U_RW"; chmod 700 "$U_RW"
+    echo 1 >"$U_RW/review.lock"; chmod 000 "$U_RW/review.lock"
+    W_XDG="$work/xdg-u$n" bg_run u review add 8 "$PRSHA"
     wait "${BG_PIDS[@]}"
     t1=$(date +%s)
     chmod 644 "$U_RW/review.lock"

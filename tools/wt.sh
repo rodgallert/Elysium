@@ -255,14 +255,29 @@ release_lock() {
     [ "$holding" -eq 1 ] && rm -f -- "$lockfile"
     return 0
 }
-try_create_lock() {
+# create_lock_at <path>: creates the lock exclusively and without ever following a link: the pid goes to a temporary file in the
+# same directory, which is hard-linked to the lock path (ln -T fails when anything is there, a symlink, a FIFO or a file, and
+# never writes through it; the shell's noclobber would open a symlink's non-regular target, /dev/null or a FIFO, and use it)
+create_lock_at() {
+    local tmpf="$1.$$.tmp" ok=1
     (
         set -o noclobber
-        echo "$$" >"$lockfile"
-    ) 2>/dev/null
+        echo "$$" >"$tmpf"
+    ) 2>/dev/null || return 1
+    ln -T -- "$tmpf" "$1" 2>/dev/null || ok=0
+    rm -f -- "$tmpf"
+    [ "$ok" -eq 1 ]
+}
+try_create_lock() { create_lock_at "$lockfile"; }
+
+# check_lock_kind <path> <shown>: refuses a lock that is a symlink or any other file that is not a regular one, before it is read
+# (a FIFO would block the read for good); a lock that is gone passes
+check_lock_kind() {
+    if [ -L "$1" ]; then refuse "$2: $1 is a symlink; remove it (rm $1) and run again"; fi
+    if [ -e "$1" ] && [ ! -f "$1" ]; then refuse "$2: $1 is not a regular file; remove it (rm $1) and run again"; fi
 }
 take_lock() {
-    local i owner empty=0 shown_branch
+    local i owner empty=0 unreadable=0 shown_branch
     shown_branch=$(show "$branch")
     # the directory is checked before the first try: a refusal for it is never the answer to a lock that came and went
     [ -w "$common" ] || refuse "$shown_branch: cannot create the lock $lockfile ($common is not writable); nothing was changed"
@@ -271,15 +286,17 @@ take_lock() {
             holding=1
             return 0
         fi
-        # the create failed: the lock is held, or its holder has just released it. A lock that is gone or can't be read
-        # now is the second case (or a hold that is still going on): try again within the bounded wait, never refuse for it
-        if [ -L "$lockfile" ]; then
-            refuse "$shown_branch: $lockfile is a symlink; remove it (rm $lockfile) and run again"
-        fi
+        # the create failed: the lock is held, or its holder has just released it. A lock that is gone now is the second case:
+        # try again within the bounded wait, never refuse for it
+        check_lock_kind "$lockfile" "$shown_branch"
         if ! owner=$(cat -- "$lockfile" 2>/dev/null); then
+            empty=0
+            unreadable=0
+            if [ -e "$lockfile" ]; then unreadable=1; fi
             sleep 0.1
             continue
         fi
+        unreadable=0
         if [ -z "$owner" ]; then
             # a run may be between creating the file and writing its pid: allow a moment
             empty=$((empty + 1))
@@ -295,6 +312,10 @@ take_lock() {
         fi
         sleep 0.1
     done
+    # a lock that is still there and still unreadable is not a holder that came and went: say so
+    if [ "$unreadable" -eq 1 ]; then
+        refuse "$shown_branch: the lock $lockfile cannot be read; if no wt.sh run is active, remove it (rm $lockfile) and run again"
+    fi
     refuse "$shown_branch: another wt.sh run holds $lockfile"
 }
 
@@ -634,24 +655,23 @@ release_review_lock() {
     return 0
 }
 take_review_lock() {
-    local i owner empty=0 lock="$RROOT/review.lock"
+    local i owner empty=0 unreadable=0 lock="$RROOT/review.lock"
     [ -w "$RROOT" ] || refuse "review: cannot create the lock $lock ($RROOT is not writable); nothing was changed"
     for i in $(seq 1 100); do
-        if (
-            set -o noclobber
-            echo "$$" >"$lock"
-        ) 2>/dev/null; then
+        if create_lock_at "$lock"; then
             rholding=1
             return 0
         fi
-        # as take_lock: a lock that is gone or unreadable is retried within the wait, never refused for
-        if [ -L "$lock" ]; then
-            refuse "review: $lock is a symlink; remove it (rm $lock) and run again"
-        fi
+        # as take_lock: a lock that is gone is retried within the wait, never refused for
+        check_lock_kind "$lock" review
         if ! owner=$(cat -- "$lock" 2>/dev/null); then
+            empty=0
+            unreadable=0
+            if [ -e "$lock" ]; then unreadable=1; fi
             sleep 0.1
             continue
         fi
+        unreadable=0
         if [ -z "$owner" ]; then
             empty=$((empty + 1))
             [ "$empty" -lt 10 ] || refuse "review: the lock $lock is empty (a run was killed while creating it); if no wt.sh run is active, remove it (rm $lock) and run again"
@@ -662,6 +682,9 @@ take_review_lock() {
         fi
         sleep 0.1
     done
+    if [ "$unreadable" -eq 1 ]; then
+        refuse "review: the lock $lock cannot be read; if no wt.sh run is active, remove it (rm $lock) and run again"
+    fi
     refuse "review: another wt.sh run holds $lock"
 }
 
