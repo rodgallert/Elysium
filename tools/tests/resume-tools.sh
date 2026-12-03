@@ -82,7 +82,7 @@ put_issue() { # <n> <body>
     jq -nc --argjson n "$1" --rawfile b "$STUB_DIR/body.tmp" '{number:$n, state:"open", title:"t", body:$b, user:{login:"rodgallert"}}' >"$STUB_DIR/issue/$1.json"
 }
 put_pr() { # <n> [key=value]...: keys state, merged, ref, sha
-    local n="$1" state=open merged=false ref=feat/res sha="${head:-$sha_a}" kv
+    local n="$1" state=open merged=false ref=feat/res sha="${head:-$sha_a}" hrepo="$repo_name" kv
     shift
     for kv in "$@"; do
         case "$kv" in
@@ -90,9 +90,10 @@ put_pr() { # <n> [key=value]...: keys state, merged, ref, sha
             merged=*) merged="${kv#merged=}" ;;
             ref=*) ref="${kv#ref=}" ;;
             sha=*) sha="${kv#sha=}" ;;
+            repo=*) hrepo="${kv#repo=}" ;;
         esac
     done
-    jq -nc --argjson n "$n" --arg s "$state" --argjson m "$merged" --arg ref "$ref" --arg sha "$sha" --arg hr "$repo_name" \
+    jq -nc --argjson n "$n" --arg s "$state" --argjson m "$merged" --arg ref "$ref" --arg sha "$sha" --arg hr "$hrepo" \
         '{number:$n, state:$s, merged:$m, body:"Closes #5\n\nWhat changed.", user:{login:"rodgallert"}, html_url:("https://github.com/rodgallert/Elysium/pull/" + ($n|tostring)),
           base:{ref:"main"}, head:{ref:$ref, sha:$sha, repo:{full_name:$hr}}}' >"$STUB_DIR/pr/$n.json"
     printf '%s\t%s\t%s\n' "$repo_name" "$ref" "$sha" >>"$STUB_DIR/tips"
@@ -513,6 +514,25 @@ test_ac1_trailer_and_mismatch() {
     check "#150-AC1.1 the Worktree section still prints" sect_says Worktree "$wt"
 }
 
+test_ac1_fork_pr() {
+    new_world
+    new_fixture
+    put_issue 5 "$(issue_body $'Branch: feat/res\n\nPR: #7')"
+    put_pr 7 repo=someone/Elysium
+    put_gate "$head" completed success
+    r 5
+    check "#150-AC1.1 a PR from a fork with the same branch name is refused: cannot read PR" sect_says PR "cannot read PR"
+    check "#150-AC1.1 and names the fork's repository" sect_says PR "someone/Elysium"
+    check "#150-AC1.1 Reviews and CI do not report on the fork's PR" bash -c 'grep -q "cannot read Reviews" <<<"$1" && grep -q "cannot read CI" <<<"$1"' _ "$out"
+    check "#150-AC1.1 exit 1" rc_is 1
+    new_world
+    new_fixture
+    put_issue 5 "$(issue_body 'Branch: feat/res')"
+    put_pr 8 repo=someone/Elysium
+    r 5
+    check "#150-AC1.1 a fork's PR found by its head branch is refused the same way" sect_says PR "cannot read PR"
+}
+
 test_ac1_worktree_vs_pr() {
     std
     r 5
@@ -525,6 +545,16 @@ test_ac1_worktree_vs_pr() {
     gw reset -q --hard HEAD~2
     r 5
     check "#150-AC1.3 the worktree behind the PR head: said so" sect_says Worktree "worktree is behind the PR head"
+    std
+    gw checkout -q --detach HEAD~1
+    echo side >"$wt/side.txt"
+    gw add side.txt
+    gw commit -qm "feat: side"
+    side=$(gw rev-parse HEAD)
+    gw checkout -q feat/res
+    put_pr 7 sha="$side"
+    r 5
+    check "#150-AC1.3 a PR head and a worktree HEAD on different lines: have diverged" sect_says Worktree "have diverged"
     std
     put_pr 7 sha="$sha_b"
     r 5
@@ -755,7 +785,7 @@ test_lint() {
     fi
 }
 
-all_tests=(test_ac1_report test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state test_ac1_trailer_and_mismatch test_ac1_worktree_vs_pr test_ac1_6_failure test_ac1_7_idempotent test_ac1_8_permissions \
+all_tests=(test_ac1_report test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state test_ac1_trailer_and_mismatch test_ac1_fork_pr test_ac1_worktree_vs_pr test_ac1_6_failure test_ac1_7_idempotent test_ac1_8_permissions \
     test_ac1_9_environment test_ac1_10_observability test_ac2_review test_ac2_jobdir_paths test_ac3_docs test_lint)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
