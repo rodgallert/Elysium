@@ -12,7 +12,9 @@ script="$tools/wt.sh"
 stubs="$tools/tests/wt-stubs"
 real_git="$(command -v git)"
 work="$(mktemp -d /tmp/wt.XXXXXX)"
-trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf "$work"' EXIT
+LOAD_PIDS=()
+trap 'kill "${LOAD_PIDS[@]}" 2>/dev/null; chmod -R u+rwx "$work" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
 # shellcheck source=lib/filter.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/filter.sh"
 pass=0
@@ -82,8 +84,8 @@ runw() {
         cd "${WCWD:-$repo}" || exit 99
         env -i PATH="$stubs:$PATH" "${homearg[@]}" ${W_XDG:+"XDG_CACHE_HOME=$W_XDG"} GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$work" \
             GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=tester@example.invalid GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=tester@example.invalid \
-            STUB_DIR="$sd" REAL_GIT="$real_git" WT_GIT_FAIL="${WT_GIT_FAIL:-}" WT_RM_FAIL_UNDER="${WT_RM_FAIL_UNDER:-}" \
-            ${W_GIT_DIR:+GIT_DIR="$W_GIT_DIR"} ${W_GIT_WORK_TREE:+GIT_WORK_TREE="$W_GIT_WORK_TREE"} bash "$script" "$@" >"$prefix.out" 2>"$prefix.err" </dev/null
+            STUB_DIR="$sd" WT_LOCK_STUB="${WT_LOCK_STUB:-}" REAL_GIT="$real_git" WT_GIT_FAIL="${WT_GIT_FAIL:-}" WT_RM_FAIL_UNDER="${WT_RM_FAIL_UNDER:-}" \
+            ${W_GIT_DIR:+GIT_DIR="$W_GIT_DIR"} ${W_GIT_WORK_TREE:+GIT_WORK_TREE="$W_GIT_WORK_TREE"} ${W_TIMEOUT:+timeout "$W_TIMEOUT"} bash "$script" "$@" >"$prefix.out" 2>"$prefix.err" </dev/null
         echo $? >"$prefix.rc"
     )
 }
@@ -420,7 +422,7 @@ test_ac1_5_concurrency() {
         w add feat/em
         chmod 644 "$lock"
         check "#72-AC1.5 an unreadable lock file: add refuses (exit 1)" rc_is 1
-        check "#72-AC1.5 an unreadable lock file: names the lock path and says unreadable" says "$lock cannot be read"
+        check "#72-AC1.5 an unreadable lock file: names the lock path and says unreadable (#168-AC1.10: after the wait, as the cause)" says "$lock cannot be read"
     fi
     rm -f "$lock"
 }
@@ -1608,6 +1610,230 @@ test_129_labels_prune() {
     check "#129-AC2 once prune removed the last one the ref is deleted" bash -c '[ ! -e "'"$ds"'" ] && ! "'"$real_git"'" -C "'"$repo"'" rev-parse -q --verify refs/elysium-review/pr-7 >/dev/null'
 }
 
+# ---- #168: the lock is retried when its holder releases it mid-check ------------------------------------------------------
+
+# load: CPU load for a test, as many busy loops as cores; stop_load ends them (and the suite's EXIT trap, on any exit)
+start_load() {
+    local i
+    for ((i = 0; i < $(nproc); i++)); do
+        (while :; do :; done) &
+        LOAD_PIDS+=($!)
+    done
+}
+stop_load() {
+    kill "${LOAD_PIDS[@]}" 2>/dev/null
+    wait "${LOAD_PIDS[@]}" 2>/dev/null
+    LOAD_PIDS=()
+}
+
+test_168_ac2_unwritable() {
+    [ "$(id -u)" -ne 0 ] || { echo "note: skipped as root (a directory without write permission is writable to root)"; return 0; }
+    new_repo
+    g branch feat/ro
+    chmod 555 "$repo/.git"
+    local t0 t1
+    t0=$(date +%s)
+    w add feat/ro
+    t1=$(date +%s)
+    chmod 755 "$repo/.git"
+    check "#168-AC2 an unwritable lock directory is refused up front: exit 1, 'not writable', the lock named, nothing changed" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "not writable" <<<"$1" && grep -qF "wt-sh.feat-ro.lock" <<<"$1"' _ "$err"
+    check "#168-AC2 ... before the first try: no wait" bash -c '[ '"$((t1 - t0))"' -lt 3 ]'
+    check "#168-AC2 ... nothing created" is_empty_or_absent "$wtd"
+    new_repo
+    review_env
+    pr_head 7
+    w review add 7 "$PRSHA"
+    check "#168-AC2 (control) a writable directory works" rc_is 0
+}
+
+test_168_ac1_5_repeat() {
+    # twenty rounds in a row of twelve parallel runs on one name under CPU load (add on odd rounds, rm of an existing worktree on
+    # even ones): only exit 0 or a refusal that names the real cause, never "cannot be read" or "not writable"
+    local round k bad=0 fails=0 pids=() cmd why=""
+    start_load
+    for round in $(seq 1 20); do
+        new_repo
+        cmd=add
+        if [ $((round % 2)) -eq 0 ]; then
+            plain_wt feat/q
+            cmd="rm"
+        else
+            g branch feat/q
+        fi
+        pids=()
+        for k in $(seq 1 12); do
+            (runw "$work/p$k" "$cmd" feat/q) &
+            pids+=($!)
+        done
+        wait "${pids[@]}"
+        for k in $(seq 1 12); do
+            rc=$(<"$work/p$k.rc")
+            case "$rc" in
+                0) ;;
+                1) grep -qF "already exists" "$work/p$k.err" || grep -qF "another wt.sh run holds" "$work/p$k.err" || grep -qF "already checked out" "$work/p$k.err" || bad=1 ;;
+                *) bad=1 ;;
+            esac
+            if grep -qE "cannot be read|not writable|cannot create the lock|is empty" "$work/p$k.err"; then bad=1; fi
+            if [ "$bad" -ne 0 ] && [ -z "$why" ]; then why="[round $round, $cmd, run $k: rc=$rc: $(head -c 200 "$work/p$k.err")]"; fi
+        done
+        if [ -e "$repo/.git/wt-sh.feat-q.lock" ]; then bad=1; why="$why [round $round: the lock is left]"; fi
+        if [ "$bad" -ne 0 ]; then fails=$((fails + 1)); fi
+        bad=0
+    done
+    stop_load
+    check "#168-AC1.5 twenty rounds in a row of twelve parallel runs on one name under CPU load: no wrong refusal, the lock released ($fails bad rounds$why)" eq "$fails" 0
+}
+
+# bg_run <name> <args...>: runs wt.sh in the background in the current repository, with the lock stub of $WT_LOCK_STUB if set
+bg_run() {
+    local prefix="$work/$1"
+    shift
+    (W_TIMEOUT=40 runw "$prefix" "$@") &
+    BG_PIDS+=($!)
+}
+BG_PIDS=()
+
+test_168_ac1_2_waits() {
+    # four ten-second waits, side by side, each in its own repository
+    [ "$(id -u)" -ne 0 ] || { echo "note: skipped as root (an unreadable lock needs a non-root user)"; return 0; }
+    local t0 t1 e
+    BG_PIDS=()
+    t0=$(date +%s)
+    # 1: a lock that vanishes between the failed create and the read, on every one of the 100 tries
+    new_repo; g branch feat/v; V_REPO="$repo"
+    WT_LOCK_STUB=vanish bg_run v add feat/v
+    # 2: the same for the review lock
+    new_repo; pr_head 7; R_RW="$work/xdg-r$n/elysium-reviews"
+    mkdir -p "$R_RW"; chmod 700 "$R_RW"
+    W_XDG="$work/xdg-r$n" WT_LOCK_STUB=vanish bg_run r review add 7 "$PRSHA"
+    # 3: empty reads of different holders, each followed by a vanished lock: they never add up to "is empty"
+    new_repo; g branch feat/f
+    WT_LOCK_STUB=flaky bg_run f add feat/f
+    # 4: a review lock that stays unreadable
+    new_repo; pr_head 8; U_RW="$work/xdg-u$n/elysium-reviews"
+    mkdir -p "$U_RW"; chmod 700 "$U_RW"
+    echo 1 >"$U_RW/review.lock"; chmod 000 "$U_RW/review.lock"
+    W_XDG="$work/xdg-u$n" bg_run u review add 8 "$PRSHA"
+    wait "${BG_PIDS[@]}"
+    t1=$(date +%s)
+    chmod 644 "$U_RW/review.lock"
+    e=$(<"$work/v.err")
+    check "#168-AC1.2 a lock that vanishes on every one of the 100 tries ends with the 'another wt.sh run holds' refusal (exit 1)" bash -c '[ "$(cat "'"$work"'/v.rc")" -eq 1 ] && grep -qF "another wt.sh run holds" <<<"$1" && ! grep -qE "cannot be read|not writable|cannot create|is empty" <<<"$1"' _ "$e"
+    check "#168-AC1.4 ... after the full wait (8 to 25 s with the other waits alongside)" bash -c '[ '"$((t1 - t0))"' -ge 8 ] && [ '"$((t1 - t0))"' -le 25 ]'
+    check "#168-AC1.2 nothing was created for it" bash -c '[ ! -e "'"$V_REPO"'/.claude/worktrees" ] || [ -z "$(ls -A "'"$V_REPO"'/.claude/worktrees")" ]'
+    check "#168-AC1.2 the same for the review lock: the 'holds' refusal, never 'cannot create'" bash -c '[ "$(cat "'"$work"'/r.rc")" -eq 1 ] && grep -qF "another wt.sh run holds" "'"$work"'/r.err" && ! grep -qE "cannot be read|not writable|cannot create|is empty" "'"$work"'/r.err"'
+    check "#168-AC1.2 ... and no review checkout was made" bash -c '! ls "'"$R_RW"'"/elysium-review-* >/dev/null 2>&1'
+    check "#168-AC1.2 an empty read followed by a vanished lock, over and over, never adds up to 'is empty' (the count restarts when the lock is gone)" bash -c '[ "$(cat "'"$work"'/f.rc")" -eq 1 ] && grep -qF "another wt.sh run holds" "'"$work"'/f.err" && ! grep -qF "is empty" "'"$work"'/f.err"'
+    check "#168-AC1.10 a review lock that is still there and unreadable after the wait ends with 'cannot be read', naming the lock" bash -c '[ "$(cat "'"$work"'/u.rc")" -eq 1 ] && grep -qF "cannot be read" "'"$work"'/u.err" && grep -qF "'"$U_RW"'/review.lock" "'"$work"'/u.err"'
+}
+
+test_168_ac1_8_symlink() {
+    # a symlinked lock is refused by name, at once, and never followed: not even when the target is no regular file (noclobber
+    # would write into /dev/null, and a FIFO blocks a read), and the refusal is the symlink one, not "holds" after a wait
+    local kind lock target which fifo
+    for which in name review; do
+        for kind in dead devnull fifo; do
+            new_repo
+            if [ "$which" = name ]; then
+                g branch feat/sl
+                lock="$repo/.git/wt-sh.feat-sl.lock"
+            else
+                review_env
+                pr_head 7
+                mkdir -p "$RW"
+                chmod 700 "$RW"
+                lock="$RW/review.lock"
+            fi
+            target="$work/lock-target$n"
+            case "$kind" in
+                dead)
+                    true &
+                    local gone=$!
+                    wait "$gone"
+                    echo "$gone" >"$target"
+                    ;;
+                devnull) target=/dev/null ;;
+                fifo) mkfifo "$target" ;;
+            esac
+            ln -s "$target" "$lock"
+            local t0 t1
+            t0=$(date +%s)
+            if [ "$which" = name ]; then W_TIMEOUT=20 w add feat/sl; else W_TIMEOUT=20 w review add 7 "$PRSHA"; fi
+            t1=$(date +%s)
+            check "#168-AC1.8 [$which lock -> $kind] a symlinked lock is refused by name ('is a symlink', exit 1) without waiting" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "is a symlink" <<<"$1" && grep -qF "'"$lock"'" <<<"$1" && [ '"$((t1 - t0))"' -lt 5 ]' _ "$err"
+            check "#168-AC1.8 [$which lock -> $kind] it is never followed: the target is untouched and the link is still there" bash -c '[ -L "'"$lock"'" ] && { [ "'"$kind"'" != dead ] || [ "$(cat "'"$target"'")" = "'"$gone"'" ]; } && { [ "'"$kind"'" != devnull ] || [ ! -s /dev/null ]; }'
+            check "#168-AC1.8 [$which lock -> $kind] nothing was created" bash -c '[ "'"$which"'" = review ] && ! ls "'"$RW"'"/elysium-review-* >/dev/null 2>&1 || { [ "'"$which"'" = name ] && { [ ! -e "'"$wtd"'" ] || [ -z "$(ls -A "'"$wtd"'")" ]; }; }'
+            unlink "$lock"
+        done
+    done
+    # a FIFO (not a link) at the lock path: refused, not read
+    new_repo
+    g branch feat/ff
+    fifo="$repo/.git/wt-sh.feat-ff.lock"
+    mkfifo "$fifo"
+    W_TIMEOUT=20 w add feat/ff
+    check "#168-AC1.8 a FIFO at the lock path is refused as no regular file, without blocking" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "not a regular file" <<<"$1"' _ "$err"
+    unlink "$fifo"
+}
+
+test_168_ac1_8_temp_file() {
+    # the temporary file the pid is written to is created exclusively under a random name (mktemp): no predictable name to plant
+    # a link at or to leave a stale file at, and it never outlives the run
+    local src lockp
+    new_repo
+    g branch feat/t1
+    WT_LOCK_STUB=record w add feat/t1
+    lockp="$repo/.git/wt-sh.feat-t1.lock"
+    src=$(awk -v l="$lockp" '$2 == l {print $1}' "$sd/lnlog" | head -1)
+    check "#168-AC1.8 add succeeds and the lock is created by linking a temporary file" bash -c '[ '"$rc"' -eq 0 ] && [ -n "'"$src"'" ]'
+    check "#168-AC1.8 the temporary file has no predictable name (not <lock>.<pid>.tmp)" bash -c '! [[ "'"$src"'" =~ \.[0-9]+\.tmp$ ]] && [[ "'"$src"'" == "'"$lockp"'".* ]]'
+    check "#168-AC1.8 no temporary file or lock is left behind" bash -c '! ls "'"$repo"'"/.git/wt-sh.* >/dev/null 2>&1'
+    # a symlink planted at the old predictable name does not matter any more: sweep a range of pids
+    new_repo
+    g branch feat/t2
+    lockp="$repo/.git/wt-sh.feat-t2.lock"
+    local k decoy="$work/decoy-fifo$n"
+    mkfifo "$decoy"
+    for k in $(seq "$(($$ - 200))" "$(($$ + 3000))"); do ln -s "$decoy" "$lockp.$k.tmp"; done
+    WT_LOCK_STUB=record W_TIMEOUT=30 w add feat/t2
+    src=$(awk -v l="$lockp" '$2 == l {print $1}' "$sd/lnlog" | head -1)
+    check "#168-AC1.8 planted links at <lock>.<pid>.tmp are not used: the lock is linked from another, regular file, and the run succeeds" bash -c '[ '"$rc"' -eq 0 ] && [ -n "'"$src"'" ] && [ ! -L "'"$src"'" ] && ! [ -L "'"$lockp"'" ]'
+    # a stale temporary file of an earlier run never blocks a create
+    new_repo
+    g branch feat/t3
+    lockp="$repo/.git/wt-sh.feat-t3.lock"
+    : >"$lockp.stale"
+    for k in $(seq "$(($$ - 200))" "$(($$ + 3000))"); do : >"$lockp.$k.tmp"; done
+    w add feat/t3
+    check "#168-AC1.8 stale temporary files next to the lock never block a create: add succeeds without waiting" rc_is 0
+    # a run killed between the temporary file and the link leaves nothing
+    new_repo
+    g branch feat/t4
+    (WT_LOCK_STUB=hang W_TIMEOUT=60 runw "$work/h" add feat/t4) &
+    local bgp=$! i
+    for i in $(seq 1 100); do [ -s "$sd/ln.pid" ] && break; sleep 0.1; done
+    check "#168-AC1.8 (setup) the run reached the link step" test -s "$sd/ln.pid"
+    kill -TERM "$(cat "$sd/ln.pid")" 2>/dev/null
+    kill "$(cat "$sd/ln.sleep")" 2>/dev/null
+    wait "$bgp"
+    check "#168-AC1.8 a run killed after the temporary file was made leaves no temporary file behind" bash -c '! ls "'"$repo"'"/.git/wt-sh.feat-t4.lock.* >/dev/null 2>&1'
+}
+
+test_168_ac1_10_last_try() {
+    # the lock is gone when read and has been re-created by the next holder by the time the run looks again, on the last try as on
+    # every other: that is a holder, not an unreadable lock
+    new_repo
+    g branch feat/lt
+    WT_LOCK_STUB=recreate W_TIMEOUT=40 w add feat/lt
+    check "#168-AC1.10 a lock that is readable when looked at again ends with the 'holds' refusal, not 'cannot be read' (per-name lock)" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "another wt.sh run holds" <<<"$1" && ! grep -qF "cannot be read" <<<"$1"' _ "$err"
+    new_repo
+    pr_head 7
+    mkdir -p "$work/xdg-lt$n/elysium-reviews"
+    chmod 700 "$work/xdg-lt$n/elysium-reviews"
+    W_XDG="$work/xdg-lt$n" WT_LOCK_STUB=recreate W_TIMEOUT=40 w review add 7 "$PRSHA"
+    check "#168-AC1.10 the same for the review lock" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "another wt.sh run holds" <<<"$1" && ! grep -qF "cannot be read" <<<"$1"' _ "$err"
+}
+
 # ---- #129-AC3: the docs ----------------------------------------------------------------------------------------------------
 
 test_129_ac3_docs() {
@@ -1626,7 +1852,7 @@ test_129_ac3_docs() {
 
 test_lint() {
     if command -v shellcheck >/dev/null; then
-        check "#72-AC4 shellcheck: script, test file and stubs" shellcheck -x "$script" "$tools/tests/wt-tools.sh" "$stubs/git" "$stubs/gh" "$stubs/realpath" "$stubs/rm"
+        check "#72-AC4 shellcheck: script, test file and stubs" shellcheck -x "$script" "$tools/tests/wt-tools.sh" "$stubs/git" "$stubs/gh" "$stubs/realpath" "$stubs/rm" "$stubs/cat" "$stubs/ln"
     else
         echo "note: shellcheck is not installed here; run it on the script, test file and stubs (CI image has it)"
     fi
@@ -1637,7 +1863,7 @@ all_tests=(test_ac1_add test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state
     test_ac2_6_partial test_ac2_7_idempotence test_ac2_9_environment test_ac2_10_observability test_ac3_symlinks test_ac3_rm_symlinked_parents test_ac3_links_inside test_ac3_outside_and_unregistered \
     test_ac4_docs test_129_ac1_add test_129_ac1_1_inputs test_129_ac1_3_state test_129_ac1_5_concurrency test_129_ac1_6_partial \
     test_129_ac1_head test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
-    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_labels test_129_labels_prune test_129_ac3_docs test_lint)
+    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_labels test_129_labels_prune test_168_ac1_2_waits test_168_ac2_unwritable test_168_ac1_8_symlink test_168_ac1_8_temp_file test_168_ac1_10_last_try test_168_ac1_5_repeat test_129_ac3_docs test_lint)
 # with arguments, only those test functions run (while iterating on one fix)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
