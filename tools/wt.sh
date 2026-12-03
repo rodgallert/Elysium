@@ -273,8 +273,14 @@ try_create_lock() { create_lock_at "$lockfile"; }
 # check_lock_kind <path> <shown>: refuses a lock that is a symlink or any other file that is not a regular one, before it is read
 # (a FIFO would block the read for good); a lock that is gone passes
 check_lock_kind() {
-    if [ -L "$1" ]; then refuse "$2: $1 is a symlink; remove it (rm $1) and run again"; fi
-    if [ -e "$1" ] && [ ! -f "$1" ]; then refuse "$2: $1 is not a regular file; remove it (rm $1) and run again"; fi
+    local kind
+    # one lstat, so a lock released between two tests is not taken for a file of another kind
+    kind=$(find "$1" -maxdepth 0 -printf '%y' 2>/dev/null)
+    case "$kind" in
+        "" | f) ;;
+        l) refuse "$2: $1 is a symlink; remove it (rm $1) and run again" ;;
+        *) refuse "$2: $1 is not a regular file; remove it (rm $1) and run again" ;;
+    esac
 }
 take_lock() {
     local i owner empty=0 unreadable=0 shown_branch

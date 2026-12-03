@@ -1649,7 +1649,7 @@ test_168_ac2_unwritable() {
 test_168_ac1_5_repeat() {
     # twenty rounds in a row of twelve parallel runs on one name under CPU load (add on odd rounds, rm of an existing worktree on
     # even ones): only exit 0 or a refusal that names the real cause, never "cannot be read" or "not writable"
-    local round k bad=0 fails=0 pids=() cmd
+    local round k bad=0 fails=0 pids=() cmd why=""
     start_load
     for round in $(seq 1 20); do
         new_repo
@@ -1673,12 +1673,14 @@ test_168_ac1_5_repeat() {
                 *) bad=1 ;;
             esac
             if grep -qE "cannot be read|not writable|cannot create the lock|is empty" "$work/p$k.err"; then bad=1; fi
+            if [ "$bad" -ne 0 ] && [ -z "$why" ]; then why="[round $round, $cmd, run $k: rc=$rc: $(head -c 200 "$work/p$k.err")]"; fi
         done
-        if [ ! -e "$repo/.git/wt-sh.feat-q.lock" ] && [ "$bad" -eq 0 ]; then :; else fails=$((fails + 1)); fi
+        if [ -e "$repo/.git/wt-sh.feat-q.lock" ]; then bad=1; why="$why [round $round: the lock is left]"; fi
+        if [ "$bad" -ne 0 ]; then fails=$((fails + 1)); fi
         bad=0
     done
     stop_load
-    check "#168-AC1.5 twenty rounds in a row of twelve parallel runs on one name under CPU load: no wrong refusal, the lock released ($fails bad rounds)" eq "$fails" 0
+    check "#168-AC1.5 twenty rounds in a row of twelve parallel runs on one name under CPU load: no wrong refusal, the lock released ($fails bad rounds$why)" eq "$fails" 0
 }
 
 # bg_run <name> <args...>: runs wt.sh in the background in the current repository, with the lock stub of $WT_LOCK_STUB if set
