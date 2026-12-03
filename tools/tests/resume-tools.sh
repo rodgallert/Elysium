@@ -45,7 +45,7 @@ STUB_DIR=""
 new_world() {
     world=$((world + 1))
     STUB_DIR="$work/w$world"
-    mkdir -p "$STUB_DIR/pr" "$STUB_DIR/checks" "$STUB_DIR/reviews" "$STUB_DIR/issue" "$STUB_DIR/behind" "$STUB_DIR/wbranch" "$STUB_DIR/locks"
+    mkdir -p "$STUB_DIR/pr" "$STUB_DIR/checks" "$STUB_DIR/reviews" "$STUB_DIR/issue" "$STUB_DIR/behind" "$STUB_DIR/wbranch" "$STUB_DIR/wruns" "$STUB_DIR/locks"
     : >"$STUB_DIR/tips"
     : >"$STUB_DIR/git.log"
     JENV=()
@@ -112,6 +112,9 @@ put_review() { # <pr> <user> <state> <commit> <body>
         '. + [{id:$id, user:{login:$u}, state:$s, commit_id:$c, body:$b, html_url:("https://github.com/rodgallert/Elysium/pull/7#pullrequestreview-" + ($id|tostring))}]' \
         "$STUB_DIR/reviews/$1.json" >"$STUB_DIR/reviews/$1.tmp"
     mv "$STUB_DIR/reviews/$1.tmp" "$STUB_DIR/reviews/$1.json"
+}
+put_runs() { # <sha> <json array of workflow runs on that commit>
+    echo "$2" >"$STUB_DIR/wruns/$1.json"
 }
 fault() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$STUB_DIR/faults"; }
 issue_body() { printf 'Epic: #62\n\n## Goal\nA goal.\n\n%s\n' "$1"; }
@@ -184,7 +187,7 @@ test_ac1_report() {
 
     check "#150-AC1 Worktree: the path" sect_says Worktree "$wt"
     check "#150-AC1 Worktree: the full HEAD and its subject" sect_says Worktree "$head feat: one"
-    check "#150-AC1 Worktree: level with origin/<branch>" sect_says Worktree "origin/feat/res: ahead 0, behind 0"
+    check "#150-AC1 Worktree: level with origin/<branch>" sect_says Worktree "origin/feat/res (as last fetched): ahead 0, behind 0"
     check "#150-AC1 Worktree: no uncommitted files (the note is ignored)" sect_says Worktree "uncommitted: 0"
 
     check "#150-AC1 Progress: shows the note" sect_says Progress "tests added"
@@ -398,16 +401,39 @@ test_ac1_3_state() {
     # CI: five distinct states
     std
     rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[]'
     r 5
-    check "#150-AC1.3 CI absent: no gate run on the head" sect_says CI "gate: absent"
+    check "#150-AC1.3 CI absent: no run and no gate check on the head" sect_says CI "gate: absent"
     std
-    put_gate "$head" queued null
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[{"id":9001,"status":"completed","conclusion":"success"}]'
     r 5
-    check "#150-AC1.3 CI queued" sect_says CI "gate: queued"
+    check "#150-AC1.3 CI absent: a finished run without a gate check is not a gate" sect_says CI "gate: absent"
     std
-    put_gate "$head" in_progress null
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[{"id":9001,"status":"queued"}]'
     r 5
-    check "#150-AC1.3 CI in progress" sect_says CI "gate: in progress"
+    check "#150-AC1.3 CI queued: a run on the head is queued and has no gate check yet" sect_says CI "gate: queued"
+    std
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[{"id":9001,"status":"in_progress"}]'
+    r 5
+    check "#150-AC1.3 CI in progress: a run on the head is running and has no gate check yet" sect_says CI "gate: in progress"
+    std
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[{"id":9001,"status":"completed"},{"id":9002,"status":"in_progress"}]'
+    r 5
+    check "#150-AC1.3 CI in progress: one running run among finished ones" sect_says CI "gate: in progress"
+    std
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[{"id":9001,"status":"waiting"}]'
+    r 5
+    check "#150-AC1.3 CI queued: a waiting run counts as queued" sect_says CI "gate: queued"
+    std
+    put_runs "$head" '[{"id":9001,"status":"in_progress"}]'
+    put_gate "$head" completed success
+    r 5
+    check "#150-AC1.3 a gate check run that exists decides, whatever the run says" sect_says CI "gate: success"
     std
     put_gate "$head" completed failure
     r 5
@@ -416,11 +442,24 @@ test_ac1_3_state() {
     std
     rm -f "$STUB_DIR/checks/$head.json"
     put_gate "$sha_b" completed success
-    printf '[{"id":9000,"head_sha":"%s","status":"completed","conclusion":"success"}]\n' "$sha_b" >"$STUB_DIR/wbranch/feat-res.json"
+    printf '[{"id":9000,"head_sha":"%s","status":"completed","conclusion":"success","head_repository":{"full_name":"%s"}}]\n' "$sha_b" "$repo_name" >"$STUB_DIR/wbranch/feat-res.json"
+    put_runs "$head" '[]'
     r 5
     check "#150-AC1.3 CI completed for an older head: its own state" sect_says CI "completed for an older head"
     check "#150-AC1.3 and names the older head" sect_says CI "${sha_b:0:7}"
     check "#150-AC1.3 a gate that passed on an older head never counts for the current head" bash -c '! grep -q "gate: success" <<<"$1"' _ "$(sect CI)"
+    std
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[]'
+    printf '[{"id":9000,"head_sha":"%s","status":"completed","conclusion":"success","head_repository":{"full_name":"someone/Elysium"}}]\n' "$sha_b" >"$STUB_DIR/wbranch/feat-res.json"
+    r 5
+    check "#150-AC1.3 a run of a fork's branch with the same name is not an older head of this one" sect_says CI "gate: absent"
+    std
+    rm -f "$STUB_DIR/checks/$head.json"
+    put_runs "$head" '[]'
+    printf '[{"id":9000,"head_sha":"%s","status":"completed","conclusion":"success"}]\n' "$sha_b" >"$STUB_DIR/wbranch/feat-res.json"
+    r 5
+    check "#150-AC1.3 a run that does not say which repository it is from is not counted either" sect_says CI "gate: absent"
     std
     put_gate "$head" completed success "$sha_b"
     r 5
@@ -428,6 +467,78 @@ test_ac1_3_state() {
     std
     r 5
     check "#150-AC1.3 CI success on the head" sect_says CI "gate: success"
+}
+
+test_ac1_trailer_and_mismatch() {
+    # Branch: and PR: count only in the trailer block at the end of the body (blank lines, Branch:, PR:, Approved:)
+    new_world
+    new_fixture
+    put_issue 5 $'Epic: #62\n\n## Goal\nBranch: feat/earlier\nPR: #99\n\n## Notes\nSome text.\n\nBranch: feat/res\n\nPR: #7'
+    put_pr 7
+    put_gate "$head" completed success
+    r 5
+    check "#150-AC1.1 Branch: and PR: lines earlier in the body are not the trailer: the trailer is used" sect_says Worktree "$wt"
+    check "#150-AC1.1 and an earlier PR: line is not used either" sect_says PR "pr: 7"
+    check "#150-AC1.1 earlier lines do not make a duplicate: exit 0" rc_is 0
+    new_world
+    new_fixture
+    put_issue 5 $'Epic: #62\n\nBranch: feat/res\n\n## Goal\nText after a line that looks like a trailer.\n'
+    r 5
+    check "#150-AC1.1 a Branch: line in the middle of the body, followed by text, is not a trailer: not started" says "not started"
+    check "#150-AC1.1 and it exits 0" rc_is 0
+    new_world
+    new_fixture
+    put_issue 5 $'Epic: #62\n\n## Goal\nx\n\nBranch: feat/res\n\nApproved: https://example.invalid/c\n'
+    r 5
+    check "#150-AC1.1 an Approved: line after the Branch: line is part of the trailer block" sect_says Worktree "$wt"
+    new_world
+    new_fixture
+    put_issue 5 $'Epic: #62\n\n## Goal\nx\n\nApproved: https://example.invalid/c\n\nBranch: feat/res\n\nPR: #7\n'
+    put_pr 7
+    put_gate "$head" completed success
+    r 5
+    check "#150-AC1.1 Approved: before Branch: and PR: is part of the trailer block too" sect_says PR "pr: 7"
+
+    # the PR the issue names must be the PR of the branch the issue names
+    new_world
+    new_fixture
+    put_issue 5 "$(issue_body $'Branch: feat/res\n\nPR: #7')"
+    put_pr 7 ref=feat/other
+    put_gate "$head" completed success
+    r 5
+    check "#150-AC1.1 a PR whose head branch differs from the Branch: line is refused: cannot read PR" sect_says PR "cannot read PR"
+    check "#150-AC1.1 and says both branches" bash -c 'grep -q "feat/other" <<<"$1" && grep -q "feat/res" <<<"$1"' _ "$(sect PR)"
+    check "#150-AC1.1 Reviews and CI do not report on the other branch's PR" bash -c 'grep -q "cannot read Reviews" <<<"$1" && grep -q "cannot read CI" <<<"$1"' _ "$out"
+    check "#150-AC1.1 a mismatch exits 1" rc_is 1
+    check "#150-AC1.1 the Worktree section still prints" sect_says Worktree "$wt"
+}
+
+test_ac1_worktree_vs_pr() {
+    std
+    r 5
+    check "#150-AC1.3 the worktree HEAD equals the PR head: said so" sect_says Worktree "PR head: same as HEAD"
+    echo two >"$wt/two.txt"
+    gw add two.txt
+    gw commit -qm "feat: two"
+    r 5
+    check "#150-AC1.3 a commit not yet pushed: worktree is ahead of the PR head" sect_says Worktree "worktree is ahead of the PR head"
+    gw reset -q --hard HEAD~2
+    r 5
+    check "#150-AC1.3 the worktree behind the PR head: said so" sect_says Worktree "worktree is behind the PR head"
+    std
+    put_pr 7 sha="$sha_b"
+    r 5
+    check "#150-AC1.3 a PR head this clone does not have: not in the worktree, run git fetch" sect_says Worktree "not in this clone"
+    std
+    gw checkout -q -b side HEAD~1
+    gw branch -q -D feat/res 2>/dev/null
+    r 5
+    check "#150-AC1.3 (fixture) the worktree no longer has the branch: no local worktree" sect_says Worktree "no local worktree"
+    new_world
+    new_fixture
+    put_issue 5 "$(issue_body 'Branch: feat/res')"
+    r 5
+    check "#150-AC1.3 no PR: no comparison line, no error" silent_on "PR head:"
 }
 
 test_ac1_6_failure() {
@@ -593,6 +704,34 @@ test_ac2_review() {
     check "#150-AC2.6 and CI still prints" sect_says CI "gate: success"
 }
 
+test_ac2_jobdir_paths() {
+    std
+    mkdir -p "$work/jreal/tmp/review-7"
+    echo "REAL-NOTES" >"$work/jreal/tmp/review-7/notes.md"
+    ln -s "$work/jreal" "$work/jlink"
+    local variant
+    for variant in "$work/jlink" "$work/jlink/" "$work/jlink/." "$work/jlink//" "$work/jlink/./" "$work/./jlink" "$work/jlink/tmp/.." "$work/jreal/../jreal" "$work/jreal/tmp/../tmp" "/../$work/jlink"; do
+        JENV=(CLAUDE_JOB_DIR="$variant")
+        r --pr 7
+        case "$variant" in
+            "$work/jlink" | "$work/jlink/" | "$work/jlink/." | "$work/jlink//" | "$work/jlink/./" | "$work/./jlink" | "$work/jlink/tmp/.." | "/../$work/jlink")
+                check "#150-AC2 CLAUDE_JOB_DIR [$variant] reaches a symlink: no review notes" sect_says Progress "no review notes"
+                check "#150-AC2 and nothing is read through it [$variant]" silent_on "REAL-NOTES"
+                ;;
+            *)
+                check "#150-AC2 CLAUDE_JOB_DIR [$variant] has a .. segment: no review notes" sect_says Progress "no review notes"
+                check "#150-AC2 and nothing is read through it [$variant]" silent_on "REAL-NOTES"
+                ;;
+        esac
+    done
+    JENV=(CLAUDE_JOB_DIR="$work/jreal/")
+    r --pr 7
+    check "#150-AC2 a real directory with a trailing slash still works" sect_says Progress "REAL-NOTES"
+    JENV=(CLAUDE_JOB_DIR="$work/jreal//.")
+    r --pr 7
+    check "#150-AC2 a real directory spelled with // and /. still works" sect_says Progress "REAL-NOTES"
+}
+
 # ---- #150-AC3: the agent files and documents -------------------------------------------------------------------------
 
 test_ac3_docs() {
@@ -616,8 +755,8 @@ test_lint() {
     fi
 }
 
-all_tests=(test_ac1_report test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state test_ac1_6_failure test_ac1_7_idempotent test_ac1_8_permissions \
-    test_ac1_9_environment test_ac1_10_observability test_ac2_review test_ac3_docs test_lint)
+all_tests=(test_ac1_report test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state test_ac1_trailer_and_mismatch test_ac1_worktree_vs_pr test_ac1_6_failure test_ac1_7_idempotent test_ac1_8_permissions \
+    test_ac1_9_environment test_ac1_10_observability test_ac2_review test_ac2_jobdir_paths test_ac3_docs test_lint)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do
     echo "== $fn"
