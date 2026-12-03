@@ -77,10 +77,23 @@ HEAD_REF=""
 if [ "$mode" = issue ]; then
     gh_call "read issue #$number" gh api "repos/$repo/issues/$number" || die "$GH_MSG"
     body="$(jq -j '.body // ""' <<<"$GH_OUT")" || die "read issue #$number: unexpected answer"
-    # the Branch: and PR: lines outside code fences: "<key><TAB><line number><TAB><value>"
-    lines="$(awk '{ sub(/\r$/, ""); if ($0 ~ /^(```|~~~)/) { fence = !fence; next } if (fence) next
-        if ($0 ~ /^Branch: /) print "B\t" NR "\t" substr($0, 9)
-        else if ($0 ~ /^PR: /) print "P\t" NR "\t" substr($0, 5) }' <<<"$body")"
+    # the Branch: and PR: lines of the trailer block: the lines at the end of the body that are blank or start with Branch:, PR:
+    # or Approved: (the layout tools/ticket.sh writes), outside code fences. Such a line earlier in the body is text, not a
+    # trailer. "<key><TAB><line number><TAB><value>"
+    lines="$(awk '{ sub(/\r$/, ""); line[NR] = $0
+        if ($0 ~ /^(```|~~~)/) fence = !fence
+        infence[NR] = fence }
+        END {
+            start = NR + 1
+            for (i = NR; i >= 1; i--) {
+                if (infence[i] || line[i] ~ /^(```|~~~)/) break
+                if (line[i] ~ /^[ \t]*$/ || line[i] ~ /^(Branch|PR|Approved): /) start = i; else break
+            }
+            for (i = start; i <= NR; i++) {
+                if (line[i] ~ /^Branch: /) print "B\t" i "\t" substr(line[i], 9)
+                else if (line[i] ~ /^PR: /) print "P\t" i "\t" substr(line[i], 5)
+            }
+        }' <<<"$body")"
     for key in B P; do
         label=Branch
         [ "$key" = P ] && label=PR
@@ -138,6 +151,8 @@ if [ -n "$PR" ] && valid_number "$PR"; then
             PR_ERR="read PR #$PR: its head SHA is not 40 hex digits"
         elif ! valid_branch "$HEAD_REF"; then
             PR_ERR="read PR #$PR: its head branch is not a safe branch name"
+        elif [ "$mode" = issue ] && [ "$HEAD_REF" != "$BRANCH" ]; then
+            PR_ERR="PR #$PR has the head branch $HEAD_REF, but the issue's Branch: line says $BRANCH: not reporting another branch's PR as this ticket's"
         fi
     else
         PR_ERR="$GH_MSG"
@@ -189,9 +204,22 @@ section_worktree() {
             return 1
         }
         read -r ahead behind <<<"$counts"
-        echo "origin/$BRANCH: ahead $ahead, behind $behind"
+        echo "origin/$BRANCH (as last fetched): ahead $ahead, behind $behind"
     else
         echo "no origin/$BRANCH here (not pushed, or not fetched: run git fetch)"
+    fi
+    if [ "$mode" = issue ] && [ -n "$PR" ] && [ -z "$PR_ERR" ] && [ -n "$HEAD_SHA" ]; then
+        if [ "$head" = "$HEAD_SHA" ]; then
+            echo "PR head: same as HEAD"
+        elif ! git -C "$WT" cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null; then
+            echo "PR head ${HEAD_SHA:0:7}: not in this clone (the worktree is behind or has diverged; run git fetch)"
+        elif git -C "$WT" merge-base --is-ancestor "$head" "$HEAD_SHA" 2>/dev/null; then
+            echo "worktree is behind the PR head (${HEAD_SHA:0:7})"
+        elif git -C "$WT" merge-base --is-ancestor "$HEAD_SHA" "$head" 2>/dev/null; then
+            echo "worktree is ahead of the PR head (${HEAD_SHA:0:7})"
+        else
+            echo "worktree and the PR head (${HEAD_SHA:0:7}) have diverged"
+        fi
     fi
     status="$(git --no-optional-locks -C "$WT" status --porcelain 2>/dev/null)" || {
         echo "cannot read the status of $WT"
@@ -208,7 +236,20 @@ section_progress() {
     local d note f
     if [ "$mode" = pr ]; then
         d="${CLAUDE_JOB_DIR-}"
-        if [ -z "$d" ] || [[ "$d" != /* ]] || [ -L "$d" ] || [ ! -d "$d" ]; then
+        # spelled out without empty and . segments (a trailing / or /. would hide a symlink from -L); a .. segment is refused
+        local seg norm="" bad=""
+        local -a segs
+        IFS=/ read -ra segs <<<"$d"
+        for seg in "${segs[@]}"; do
+            case "$seg" in
+                "" | .) ;;
+                ..) bad=1 ;;
+                *) norm="$norm/$seg" ;;
+            esac
+        done
+        [ -n "$norm" ] || norm=/
+        d="$norm"
+        if [ -n "$bad" ] || [ -z "${CLAUDE_JOB_DIR-}" ] || [[ "${CLAUDE_JOB_DIR-}" != /* ]] || [ -L "$d" ] || [ ! -d "$d" ]; then
             echo "no review notes"
             return 0
         fi
@@ -293,7 +334,7 @@ section_reviews() {
 }
 
 section_ci() {
-    local runs jobs run g old
+    local runs allruns jobs run g old live
     need_pr || { [ "$?" -eq 2 ] && return 0 || return 1; }
     # the gate is the check run named gate of GitHub Actions (app 15368) on this exact commit whose id is the id of a job named
     # gate in a run of build.yml on it (the same rule as tools/pr.sh): a made-up check run does not count
@@ -301,7 +342,11 @@ section_ci() {
         echo "$GH_MSG"
         return 1
     }
-    runs="$(jq -s -c '[.[].workflow_runs[]?.id]' <<<"$GH_OUT" 2>/dev/null)" || {
+    allruns="$(jq -s -c '[.[].workflow_runs[]?]' <<<"$GH_OUT" 2>/dev/null)" || {
+        echo "read the build workflow's runs on the head: unexpected answer"
+        return 1
+    }
+    runs="$(jq -c '[.[].id]' <<<"$allruns" 2>/dev/null)" || {
         echo "read the build workflow's runs on the head: unexpected answer"
         return 1
     }
@@ -337,13 +382,20 @@ section_ci() {
         echo "gate: $g"
         return 0
     fi
+    # a run on the head that has not finished yet has no gate check run until its job starts: that is queued or running, not
+    # absent
+    live="$(jq -r '[.[].status // empty] | if any(. == "in_progress") then "in progress" elif any(. == "queued" or . == "waiting" or . == "pending" or . == "requested") then "queued" else empty end' <<<"$allruns" 2>/dev/null)"
+    if [ -n "$live" ]; then
+        echo "gate: $live (no gate check run yet)"
+        return 0
+    fi
     # nothing on the head: a finished run for an older head of the branch is a different thing from no run at all, and it
     # never counts for the current head
     gh_call "read the build workflow's runs of $HEAD_REF" gh api "repos/$repo/actions/workflows/build.yml/runs?branch=$HEAD_REF&per_page=30" || {
         echo "$GH_MSG"
         return 1
     }
-    old="$(jq -r --arg sha "$HEAD_SHA" '[.workflow_runs[]? | select(.head_sha != $sha and .status == "completed" and (.head_sha | test("^[0-9a-f]{40}$")))] | first | .head_sha // empty' <<<"$GH_OUT" 2>/dev/null)"
+    old="$(jq -r --arg sha "$HEAD_SHA" --arg repo "$repo" '[.workflow_runs[]? | select(.head_sha != $sha and .status == "completed" and .head_repository.full_name == $repo and (.head_sha | test("^[0-9a-f]{40}$")))] | first | .head_sha // empty' <<<"$GH_OUT" 2>/dev/null)"
     if [ -n "$old" ]; then
         echo "gate: completed for an older head (${old:0:7}), none on the head"
     else

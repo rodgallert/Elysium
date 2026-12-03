@@ -367,10 +367,10 @@ test_ac1_2_boundaries() {
     r 5
     check "#150-AC1.2 a section is capped at 50 lines plus the cut line" eq "$(sect_lines Worktree)" 51
     check "#150-AC1.2 the cut line says how many lines are missing" bash -c 'grep -qE "^… [0-9]+ more lines$" <<<"$1"' _ "$(sect Worktree)"
-    check "#150-AC1.2 the count in the cut line is exact" bash -c 'grep -qxF "… 14 more lines" <<<"$1"' _ "$(sect Worktree)"
+    check "#150-AC1.2 the count in the cut line is exact" bash -c 'grep -qxF "… 15 more lines" <<<"$1"' _ "$(sect Worktree)"
     check "#150-AC1.2 the other sections are not cut" sect_says CI "gate: success"
     std
-    for i in $(seq 1 46); do echo x >"$wt/f$i.txt"; done
+    for i in $(seq 1 45); do echo x >"$wt/f$i.txt"; done
     r 5
     check "#150-AC1.2 a section of exactly 50 lines is not cut" bash -c '! grep -q "more lines" <<<"$1"' _ "$(sect Worktree)"
     check "#150-AC1.2 (and has 50 lines)" eq "$(sect_lines Worktree)" 50
