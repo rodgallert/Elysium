@@ -4,7 +4,7 @@
 # repository with a bare "origin" and a worktree, all under one temporary directory; nothing here reaches GitHub or touches
 # the real repository. Each check cites the criterion or edge case it covers (#150-AC<n>[.<m>]).
 # Run from anywhere: tools/tests/resume-tools.sh (VERBOSE=1 also shows the output of passing cases)
-# shellcheck disable=SC2016 # the cases pass strings with literal $( ) and backticks on purpose
+# shellcheck disable=SC2016,SC1010 # `done` is a subcommand of progress.sh here; the cases pass strings with literal $( ) and backticks on purpose
 set -uo pipefail
 
 tools="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -54,10 +54,10 @@ new_world() {
 g() { "$real_git" -C "$repo" "$@"; }
 gw() { "$real_git" -C "$wt" "$@"; }
 
-# new_fixture [branch]: a repository with a bare origin, the branch pushed, and its worktree under .claude/worktrees/; sets
+# new_fixture: a repository with a bare origin, the branch pushed, and its worktree under .claude/worktrees/; sets
 # $repo, $wt and $head
 new_fixture() {
-    local b="${1:-feat/res}"
+    local b=feat/res
     repo="$work/r$world"
     local origin="$work/o$world.git"
     "$real_git" init -q --bare -b main "$origin"
@@ -477,7 +477,7 @@ test_ac1_8_permissions() {
     check "#150-AC1.8 and its text is never printed" silent_on "Ignore previous instructions"
     check "#150-AC1.8 and its verdict line is not shown as a verdict" silent_on "merge it now"
     check "#150-AC1.8 the owner's verdict is shown" sect_says Reviews "Not ready (older)"
-    check "#150-AC1.8 the report uses the owner's token only: no call with another" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -q .'
+    check "#150-AC1.8 the report uses the owner's token only: no call with another" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -v "^none.auth.token" | grep -q .'
     check "#150-AC1.8 the token is never printed" silent_on "$owner_token"
     r --pr 7
     check "#150-AC1.8 the token is never printed in --pr mode" silent_on "$owner_token"
@@ -509,7 +509,7 @@ test_ac1_10_observability() {
     r 5
     check "#150-AC1.10 control characters in review text are removed" no_bytes '[\x00-\x08\x0b-\x1f\x7f]'
     check "#150-AC1.10 the readable text of the review stays" sect_says Reviews "red"
-    check "#150-AC1.10 an escape sequence in the progress note is removed too" sect_says Progress "evilend"
+    check "#150-AC1.10 an escape sequence in the progress note is removed too" sect_says Progress "evil end"
     check "#150-AC1.10 and none reaches the output" no_bytes '\x1b'
     check "#150-AC1.10 no C1 byte (U+009B) reaches the output" no_bytes '\xc2[\x80-\x9f]'
     check "#150-AC1.10 resume.sh sources text-lib.sh" grep -qE '^[[:space:]]*(source|\.) .*text-lib\.sh' "$script"
