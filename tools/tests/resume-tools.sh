@@ -530,7 +530,7 @@ test_ac1_fork_pr() {
     put_issue 5 "$(issue_body 'Branch: feat/res')"
     put_pr 8 repo=someone/Elysium
     r 5
-    check "#150-AC1.1 a fork's PR found by its head branch is refused the same way" sect_says PR "cannot read PR"
+    check "#150-AC1.1 a fork PR is not found by the lookup on this repository's branch (owner:branch): no PR yet" sect_says PR "no PR yet"
 }
 
 test_ac1_worktree_vs_pr() {

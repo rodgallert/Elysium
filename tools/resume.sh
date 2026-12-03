@@ -151,6 +151,8 @@ if [ -n "$PR" ] && valid_number "$PR"; then
             PR_ERR="read PR #$PR: its head SHA is not 40 hex digits"
         elif ! valid_branch "$HEAD_REF"; then
             PR_ERR="read PR #$PR: its head branch is not a safe branch name"
+        elif [ "$mode" = issue ] && [ "$(jq -r '.head.repo.full_name // ""' <<<"$PRJSON" 2>/dev/null)" != "$repo" ]; then
+            PR_ERR="PR #$PR comes from $(show_safe "$(jq -r '.head.repo.full_name // "an unknown repository"' <<<"$PRJSON" 2>/dev/null)"), not from $repo: not reporting a fork's PR as this ticket's"
         elif [ "$mode" = issue ] && [ "$HEAD_REF" != "$BRANCH" ]; then
             PR_ERR="PR #$PR has the head branch $HEAD_REF, but the issue's Branch: line says $BRANCH: not reporting another branch's PR as this ticket's"
         fi
