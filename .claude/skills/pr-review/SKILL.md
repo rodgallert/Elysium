@@ -44,16 +44,14 @@ Find the linked issue(s): the `Closes #n` lines in the body. Read each with `gh 
 
 ## 2. Check out, build and test
 
-Never switch branches in the main working copy: another session uses it. Use a scratch worktree:
+Never switch branches in the main working copy: another session uses it. Use a review checkout, made by `tools/wt.sh` (never by hand): a detached checkout of the PR's head commit under `${XDG_CACHE_HOME:-$HOME/.cache}/elysium-reviews/`, always outside the repository, so the PR's own `.claude/` and `CLAUDE.md` never become project configuration for the session.
 
 ```
-REPO=$(git rev-parse --show-toplevel)    # run from inside the main working copy
-WT=${CLAUDE_JOB_DIR:-/tmp}/tmp/review-pr<n>
-git -C $REPO fetch -q origin
-git -C $REPO worktree add --detach $WT <headRefOid>
-cd $WT
-tools/check-boundaries.sh
+WT=$(tools/wt.sh review add <n> <headRefOid> --as code)    # run from the main working copy; prints the path; `--as security` for a security review and `--as docs` for a docs read-through, so reviews of one PR running side by side each get their own checkout
+cd "$WT" && tools/check-boundaries.sh
 ```
+
+`review add` fetches `refs/pull/<n>/head` and refuses any commit that is not the PR's current head (it names the head); use the head SHA you just read. The session stays in the main working copy: run each review command against that path (`cd "$WT" && ...` in one command, `git -C "$WT" ...`, `-v "$WT":/src`), never `cd` the session into it for good.
 
 For each .NET solution the PR touches, build and run its tests. The projects target .NET 10; if the local SDK is older (`dotnet --list-sdks`), use the SDK container:
 
@@ -63,7 +61,7 @@ docker run --rm -v "$WT":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet t
 
 Tests that need Postgres, RabbitMQ or Redis start them themselves (containers); if they can't run here, say so under "Not checked". For each frontend the PR touches: `npm ci && npm run build`, plus `npm run lint` when the app has a lint script.
 
-A known warning that the service's `CLAUDE.md` already lists is not a finding; any other new warning is. Keep the worktree until the loosen-a-rule step in section 3 is done. When done: `git -C $REPO worktree remove --force $WT`.
+A known warning that the service's `CLAUDE.md` already lists is not a finding; any other new warning is. Keep the review checkout until the loosen-a-rule step in section 3 is done. When done: `tools/wt.sh review rm <n> --as code` (without `--as` it removes every review checkout of that PR, uncommitted changes included; `tools/wt.sh review prune` clears any older than 7 days).
 
 ## 3. Mechanical checks
 
@@ -76,12 +74,12 @@ Each failure is a **Must fix** unless noted.
 - **Roadmap boxes:** the tasks the PR completes are ticked in `ROADMAP.md`; nothing is ticked that the code doesn't actually do yet.
 - **Spec and approval** (`Docs/workflow.md`, "Specs and tests"; spikes and releases are exempt, as are tickets the PO exempted on the issue; a docs-only ticket is read through against each numbered criterion; hotfixes and tickets filed before the rules need a spec too): the issue holds the spec with ids `#<issue>-AC<n>`, a per-category edge-case list (a case or `n/a: <reason>` each; you judge the reasons, and "covered elsewhere" must name the test), and an `Approved: <comment link>` line. Check that the approval comment predates the first commit authored on the branch (for a hotfix, a cherry-pick's original commit date doesn't count; use the date it was committed on the hotfix branch) and that no `Spec change:` comment lacks a later approval. Missing or late approval is a **Must fix**.
 - **Traceability:** the PR description maps every criterion id and every edge-case id to tests, and the tests cite their ids (`grep -rnF` with a closing delimiter so `AC2.1` doesn't match `AC2.10`, e.g. `grep -rnF '#64-AC2.1"'` for a quoted id, or a pattern ending in a non-digit). Any criterion or listed case with no test and no accepted `n/a` is a **Must fix**, per case: "happy path only" is the extreme of this, not a separate threshold. Without ids to map (a ticket exempted or filed before the rules), apply the same check against the PR's own description and the "Failure paths" item of "Before you open a PR".
-- **Test-first order:** run `git log --reverse --no-merges origin/main..HEAD`. The order is schema (when there is a contract), then the first test commit, then the implementation. Check out the first test commit in the scratch worktree, run the tests and record the failure message under "Checked": it must be an assertion failing, not a compile error or a missing stub; for compose and infrastructure, the smoke, lint or port check that fails on the old configuration; a bug fix starts with its reproduction test. CI on the branch tip (`gate`) is what counts, not CI on the first commit. A missed order is a **Must fix** that can't be repaired (no force-push, squash hides history): it is lifted only by the PO's explicit acknowledgement recorded on the PR. An API or message change without its schema before the handlers, or without contract tests, is a **Must fix** too.
+- **Test-first order:** run `git log --reverse --no-merges origin/main..HEAD`. The order is schema (when there is a contract), then the first test commit, then the implementation. Check out the first test commit in the review checkout, run the tests and record the failure message under "Checked": it must be an assertion failing, not a compile error or a missing stub; for compose and infrastructure, the smoke, lint or port check that fails on the old configuration; a bug fix starts with its reproduction test. CI on the branch tip (`gate`) is what counts, not CI on the first commit. A missed order is a **Must fix** that can't be repaired (no force-push, squash hides history): it is lifted only by the PO's explicit acknowledgement recorded on the PR. An API or message change without its schema before the handlers, or without contract tests, is a **Must fix** too.
 - **Breaking changes:** if the change forces a consumer of a service to change (an endpoint, field, status code or message contract changed or removed, token claims changed, a migration that drops or rewrites data, a renamed or removed config key or environment variable, a removed login method or permission), or rewrites code a finished scenario relies on (`Docs/workflow.md`, "Breaking changes"), the PR has a "## Breaking change" section and the linked issue a "Breaking change" note, both saying what can break and what to do, and the title and commit carry `!` and `BREAKING CHANGE:`. Anything missing is a **Must fix**.
 - **Pinned actions** (any PR that adds or changes a `uses: <owner>/<repo>@<sha> # vX.Y.Z`, Dependabot's included): no automated check proves the SHA belongs to the official repository, because GitHub resolves a commit that exists only in a fork (an impostor commit) and the SHA-pinning setting accepts any full SHA. For every changed pin, read `gh api repos/<owner>/<repo>/git/ref/tags/<the tag in the comment> --jq '.object.type, .object.sha'`, follow an annotated tag (`type` is `tag`) with `gh api repos/<owner>/<repo>/git/tags/<sha> --jq .object.sha`, and compare the commit with the pinned SHA. A mismatch, or a tag that does not exist in the official repository, is a **Must fix**. Name the pins you checked under "Checked".
 - **Repo hygiene:** no build output, no `.env` or other secrets, no credentials or tokens in code, tests or fixtures, no personal data in fixtures beyond obviously fake values.
 
-**Loosen a rule and see a test fail** (code, compose and infrastructure tickets): in the scratch worktree, pick one rule the change implements (remove a validation, widen a limit, drop an ownership or permission check, remove a unique constraint or idempotency guard; for compose and infrastructure drop a flag or a host binding), change it, run the tests or the check and confirm one fails, then discard the change (`git checkout -- .`). Never commit or push from the scratch worktree. Name the rule you loosened under "Checked". If everything still passes, the tests don't pin the rule: a **Must fix**. If no rule can be loosened (a visual rule, a CI setting), say why and name the check that would catch it. Docs-only PRs skip this.
+**Loosen a rule and see a test fail** (code, compose and infrastructure tickets): in the review checkout, pick one rule the change implements (remove a validation, widen a limit, drop an ownership or permission check, remove a unique constraint or idempotency guard; for compose and infrastructure drop a flag or a host binding), change it, run the tests or the check and confirm one fails, then discard the change (`git checkout -- .`). Never commit or push from the review checkout. Name the rule you loosened under "Checked". If everything still passes, the tests don't pin the rule: a **Must fix**. If no rule can be loosened (a visual rule, a CI setting), say why and name the check that would catch it. Docs-only PRs skip this.
 
 ## 4. Roadmap and design check
 
