@@ -15,6 +15,10 @@
 # Faults, one per line in $STUB_DIR/faults: <glob over the joined arguments><TAB><times><TAB><mode>[<TAB>after]
 #   modes: 502, rl-secondary:<seconds>, rl-primary, perm, 404, hang. With "after" the call's effect happens first and
 #   the failure is reported anyway (a request that succeeded but whose answer was lost).
+# Added for #111: labels (one name per line; the repo's labels, default a fixed set), subs (epic<TAB>issue id of the sub-issue links),
+# closers/<n>.json (the pull requests that close issue n, as GraphQL's closedByPullRequestsReferences nodes), and two hooks that play
+# another editor: clobbers/<n>.<k> holds the whole body someone else writes right after the k-th body write to issue n, and
+# afterget/<n>.<k> the whole body someone else writes right after the k-th read of issue n.
 # $STUB_DIR/failnth holds N: from the Nth call on, every call fails with a 502 (an outage that starts there).
 # shellcheck disable=SC2016,SC2295 # jq programs and path patterns are literal on purpose
 set +x # a caller's xtrace must not print the token
@@ -25,7 +29,7 @@ set -o pipefail
 owner_token="gho_stubOwnerToken0001"
 active_token="gho_stubActiveToken9999"
 other_token="gho_stubOtherUser00003"
-repo="rodgallert/Elysium"
+repo="${ELYSIUM_REPO:-rodgallert/Elysium}"
 
 if [ "${1:-}" = --version ]; then
     echo "gh version ${STUB_GH_VERSION:-2.97.0} (2026-07-31)"
@@ -144,11 +148,51 @@ api() {
                 esac
             done
             cp "$q" query.txt
+            if grep -q projectItems "$q"; then
+                jq -nc --arg s "$(cat "board/$number" 2>/dev/null)" --arg o "$(cat "board-other-$number" 2>/dev/null)" --arg t "${ELYSIUM_PROJECT:-Elysium}" --arg me "${repo%/*}" \
+                    '{data:{repository:{issue:{projectItems:{nodes:([if $o != "" then {project:{title:$t, owner:{login:"stranger"}}, fieldValueByName:{name:$o}} else empty end,
+                        if $s != "" then {project:{title:$t, owner:{login:$me}}, fieldValueByName:{name:$s}} else empty end])}}}}}'
+                return 0
+            fi
+            if grep -q closedByPullRequestsReferences "$q"; then
+                jq -c '{data:{repository:{issue:{closedByPullRequestsReferences:{pageInfo:{hasNextPage:false,endCursor:null}, nodes:.}}}}}' "closers/$number.json" 2>/dev/null ||
+                    echo '{"data":{"repository":{"issue":{"closedByPullRequestsReferences":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}'
+                return 0
+            fi
             jq -c --argjson start "${cursor:-0}" --argjson size "${STUB_PAGE:-100}" \
                 '{data:{repository:{issue:{userContentEdits:{
                     pageInfo:{hasNextPage: (($start + $size) < length), endCursor: (($start + $size) | tostring)},
                     nodes: .[$start:($start + $size)]}}}}}' "edits/$number.json" 2>/dev/null ||
                 echo '{"data":{"repository":{"issue":{"userContentEdits":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}'
+            ;;
+        "repos/$repo/labels")
+            if [ "$method" = POST ]; then
+                write label
+                jq -r .name "$input" >>labels
+                jq -c . "$input"
+            elif [ -f labels ]; then
+                jq -Rsc 'split("\n") | map(select(. != "") | {name: .})' labels
+            else
+                echo '[{"name":"ticket"},{"name":"epic"},{"name":"security"},{"name":"stretch"},{"name":"type: feat"},{"name":"type: fix"},{"name":"type: docs"}]'
+            fi
+            ;;
+        "repos/$repo/issues/"*/sub_issues)
+            local n="${path#repos/$repo/issues/}"
+            n="${n%/sub_issues}"
+            [ -f "issue/$n.json" ] || fail 404
+            if [ "$method" = POST ]; then
+                local sid
+                sid=$(jq -r .sub_issue_id "$input")
+                if awk -F'\t' -v e="$n" -v s="$sid" '$1 == e && $2 == s {f = 1} END {exit !f}' subs 2>/dev/null; then
+                    echo "gh: Unprocessable Entity: sub-issues may only have one parent (HTTP 422)" >&2
+                    exit 1
+                fi
+                write sublink
+                printf '%s\t%s\n' "$n" "$sid" >>subs
+                echo "{\"id\":$sid}"
+            else
+                awk -F'\t' -v e="$n" '$1 == e {print $2}' subs 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != "") | {id: tonumber})'
+            fi
             ;;
         "repos/$repo/issues/"*/comments)
             local n="${path#repos/$repo/issues/}"
@@ -174,11 +218,33 @@ api() {
             local n="${path#repos/$repo/issues/}"
             [ -f "issue/$n.json" ] || fail 404
             if [ "$method" = PATCH ]; then
-                if jq -e 'has("body")' "$input" >/dev/null; then write body; fi
+                if jq -e 'has("body")' "$input" >/dev/null; then
+                    write body
+                    local was
+                    was=$(jq -j '.body // ""' "issue/$n.json")
+                    setissue "$n" --slurpfile i "$input" '. * $i[0]'
+                    if [ ! -f "edits/$n.json" ]; then echo '[]' >"edits/$n.json"; fi
+                    if [ "$(jq length "edits/$n.json")" -eq 0 ]; then
+                        jq -nc --arg c "$(jq -r .created_at "issue/$n.json")" --arg d "$was" '[{createdAt:$c, diff:$d}]' >"edits/$n.json"
+                    fi
+                    jq -c --arg c "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile i "$input" '[{createdAt:$c, diff:$i[0].body}] + .' "edits/$n.json" >"edits/$n.tmp" && mv "edits/$n.tmp" "edits/$n.json"
+                    local bw=$(($(cat "bodywrites.$n" 2>/dev/null || echo 0) + 1))
+                    echo "$bw" >"bodywrites.$n"
+                    # another editor's write lands right after ours
+                    if [ -f "clobbers/$n.$bw" ]; then setissue "$n" --rawfile b "clobbers/$n.$bw" '.body = $b'; fi
+                else
+                    setissue "$n" --slurpfile i "$input" '. * $i[0]'
+                fi
                 if jq -e 'has("state")' "$input" >/dev/null; then write close; fi
-                setissue "$n" --slurpfile i "$input" '. * $i[0]'
+                getissue "$n"
+            else
+                local gr=$(($(cat "gets.$n" 2>/dev/null || echo 0) + 1)) answer
+                echo "$gr" >"gets.$n"
+                answer=$(getissue "$n")
+                # another editor's write lands right after this read
+                if [ -f "afterget/$n.$gr" ]; then setissue "$n" --rawfile b "afterget/$n.$gr" '.body = $b'; fi
+                echo "$answer"
             fi
-            getissue "$n"
             ;;
         "repos/$repo/issues")
             if [ "$method" = POST ]; then
@@ -186,7 +252,7 @@ api() {
                 local n=$(($(cat next-issue 2>/dev/null || echo 100) + 1))
                 echo "$n" >next-issue
                 jq -c --argjson n "$n" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg url "https://github.com/$repo/issues/$n" --slurpfile i "$input" \
-                    '{number:$n, state:"open", title:$i[0].title, body:$i[0].body, labels:[$i[0].labels[] | {name:.}], assignees:[],
+                    '{number:$n, id:(9000 + $n), state:"open", title:$i[0].title, body:$i[0].body, labels:[$i[0].labels[] | {name:.}], assignees:[],
                       milestone:$i[0].milestone, created_at:$now, updated_at:$now, html_url:$url}' >"issue/$n.json" <<<null
                 echo '[]' >"comments/$n.json"
                 getissue "$n"
@@ -302,7 +368,10 @@ case "$1" in
     api) out=$(api "$@") || exit $? ;;
     project)
         case "$2" in
-            list) out=$(echo '{"projects":[{"title":"Elysium","number":1}]}' | jq -r "${joined#*--jq }") ;;
+            list)
+                out=$(jq -nc --arg t "${ELYSIUM_PROJECT:-Elysium}" '{projects:[{title:$t,number:1}]}')
+                case "$joined" in *--jq*) out=$(jq -r "${joined#*--jq }" <<<"$out") ;; esac
+                ;;
             view) out="PVT_1" ;;
             field-list)
                 out=$(jq -n --arg s "$statuses" '{fields:[{name:"Status",id:"F1",options:($s|split("|")|map({name:., id:("opt-" + (. | gsub(" ";"-")))}))}]}' | jq -r "${joined#*--jq }")
