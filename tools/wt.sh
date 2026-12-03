@@ -252,20 +252,27 @@ load_worktrees
 lockfile="$common/wt-sh.$name.lock"
 holding=0
 release_lock() {
+    [ -z "$LOCK_TMP" ] || rm -f -- "$LOCK_TMP"
     [ "$holding" -eq 1 ] && rm -f -- "$lockfile"
     return 0
 }
-# create_lock_at <path>: creates the lock exclusively and without ever following a link: the pid goes to a temporary file in the
-# same directory, which is hard-linked to the lock path (ln -T fails when anything is there, a symlink, a FIFO or a file, and
-# never writes through it; the shell's noclobber would open a symlink's non-regular target, /dev/null or a FIFO, and use it)
+# create_lock_at <path>: creates the lock exclusively and without ever following a link: the pid goes to a temporary file made by
+# mktemp in the same directory, which is hard-linked to the lock path (ln -T fails when anything is there, a symlink, a FIFO or a
+# file, and never writes through it; the shell's noclobber would open a symlink's non-regular target, /dev/null or a FIFO, and
+# use it)
+LOCK_TMP=""
 create_lock_at() {
-    local tmpf="$1.$$.tmp" ok=1
-    (
-        set -o noclobber
-        echo "$$" >"$tmpf"
-    ) 2>/dev/null || return 1
-    ln -T -- "$tmpf" "$1" 2>/dev/null || ok=0
-    rm -f -- "$tmpf"
+    local ok=1
+    # mktemp creates it exclusively under a random name and never follows a link; the EXIT trap removes it if the run is killed
+    LOCK_TMP=$(mktemp -- "$1.XXXXXX" 2>/dev/null) || { LOCK_TMP=""; return 1; }
+    if ! echo "$$" >"$LOCK_TMP" 2>/dev/null; then
+        rm -f -- "$LOCK_TMP"
+        LOCK_TMP=""
+        return 1
+    fi
+    ln -T -- "$LOCK_TMP" "$1" 2>/dev/null || ok=0
+    rm -f -- "$LOCK_TMP"
+    LOCK_TMP=""
     [ "$ok" -eq 1 ]
 }
 try_create_lock() { create_lock_at "$lockfile"; }
@@ -298,7 +305,7 @@ take_lock() {
         if ! owner=$(cat -- "$lockfile" 2>/dev/null); then
             empty=0
             unreadable=0
-            if [ -e "$lockfile" ]; then unreadable=1; fi
+            if [ -e "$lockfile" ] && [ ! -r "$lockfile" ]; then unreadable=1; fi
             sleep 0.1
             continue
         fi
@@ -656,6 +663,7 @@ check_review_root() {
 # gone is never taken over.
 rholding=0
 release_review_lock() {
+    [ -z "$LOCK_TMP" ] || rm -f -- "$LOCK_TMP"
     [ "$rholding" -eq 1 ] && rm -f -- "$RROOT/review.lock"
     rholding=0
     return 0
@@ -673,7 +681,7 @@ take_review_lock() {
         if ! owner=$(cat -- "$lock" 2>/dev/null); then
             empty=0
             unreadable=0
-            if [ -e "$lock" ]; then unreadable=1; fi
+            if [ -e "$lock" ] && [ ! -r "$lock" ]; then unreadable=1; fi
             sleep 0.1
             continue
         fi
