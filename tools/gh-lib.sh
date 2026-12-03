@@ -8,6 +8,7 @@
 #   TICKET_SLEEP    command that waits for the given seconds (default sleep)
 #   TICKET_TIMEOUT  seconds a single gh call may take (default 30)
 #   TICKET_LOCK_DIR where the per-issue lock files live (default ~/.cache/elysium)
+#   ELYSIUM_REPO    owner/name of the repository (default rodgallert/Elysium); ELYSIUM_PROJECT the board's title (default Elysium)
 #
 # The GitHub GraphQL quota (5,000 an hour) is shared by every tool and agent: callers read in batches (one issue read,
 # one comment list), use REST where GraphQL isn't needed, never poll in a loop, and this wrapper waits out a rate limit
@@ -15,7 +16,13 @@
 set +x # a caller's xtrace (set -x, SHELLOPTS) must never print the token
 GH_LIB_OWNER=rodgallert
 # shellcheck disable=SC2034 # used by the scripts that source this file
-GH_LIB_REPO=rodgallert/Elysium
+GH_LIB_REPO="${ELYSIUM_REPO:-rodgallert/Elysium}"
+# ELYSIUM_REPO points the scripts at another repository (a throwaway one for a check against real GitHub); its form is checked
+# before anything else runs, since it ends up in every API path
+if ! [[ "$GH_LIB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || [[ "$GH_LIB_REPO" == *..* ]]; then
+    echo "${GH_LIB_NAME:-ticket.sh}: ELYSIUM_REPO must look like owner/name (letters, digits, . _ -), not [$(printf '%s' "$GH_LIB_REPO" | tr -c '[:print:]' '?')]" >&2
+    exit 1
+fi
 GH_LIB_MIN_VERSION=2.40.0
 GH_LIB_NAME="${GH_LIB_NAME:-ticket.sh}"
 TICKET_SLEEP="${TICKET_SLEEP:-sleep}"

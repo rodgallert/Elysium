@@ -7,8 +7,8 @@ set -euo pipefail
 command -v jq >/dev/null || { echo "board.sh needs jq" >&2; exit 1; }
 
 owner="rodgallert"
-repo="rodgallert/Elysium"
-title="Elysium"
+repo="${ELYSIUM_REPO:-rodgallert/Elysium}"
+title="${ELYSIUM_PROJECT:-Elysium}"
 
 # gh stays logged in as another account for other repos, so use the Elysium owner's token without switching
 if [ -z "${GH_TOKEN:-}" ]; then
@@ -23,7 +23,7 @@ fi
 issue="$1"
 status="$2"
 
-number=$(gh project list --owner "$owner" --format json --jq ".projects[] | select(.title == \"$title\") | .number")
+number=$(gh project list --owner "$owner" --format json | jq -r --arg t "$title" '.projects[] | select(.title == $t) | .number')
 if [ -z "$number" ]; then
     echo "No project board titled \"$title\" for $owner" >&2
     exit 1
