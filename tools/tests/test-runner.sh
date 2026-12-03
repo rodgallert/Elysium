@@ -163,6 +163,8 @@ suite_cases=(
     "env-check|Silo user of 2 characters|1"
     "file-storage-entrypoint|star and question mark|1"
     "pr-tools|#71-AC1 line 5 is the tip comparison|1"
+    "progress-tools|#149-AC1.3 a second init refuses (exit 1)|1"
+    "text-lib|text_clean keeps UTF-8 text|1"
     "ticket-tools|#70-AC6.7 the docs say a re-run is safe|1"
     "wt-tools|#72-AC4 workflow.md names tools/wt.sh add|1"
     "repo-settings|#82-AC1.8 without a ref the lines are unchanged|1"
@@ -319,7 +321,7 @@ test_ac2_every_suite_is_classified() {
 
 test_ac2_round2() {
     local start
-    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pr-tools repo-settings test-runner ticket-tools wt-tools)"
+    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pr-tools progress-tools repo-settings test-runner text-lib ticket-tools wt-tools)"
     check "#126-AC2.5 alone= is pinned" file_has_f_line "$runner" "alone=(edge)"
     check "#126-AC2 manual= is pinned" file_has_f_line "$runner" "manual=(compose-smoke proxy-resolve release-tools)"
     dir pass
