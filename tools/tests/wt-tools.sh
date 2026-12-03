@@ -1653,11 +1653,12 @@ test_168_ac1_5_repeat() {
     start_load
     for round in $(seq 1 20); do
         new_repo
-        g branch feat/q
         cmd=add
         if [ $((round % 2)) -eq 0 ]; then
             plain_wt feat/q
             cmd="rm"
+        else
+            g branch feat/q
         fi
         pids=()
         for k in $(seq 1 12); do
