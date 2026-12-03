@@ -1775,6 +1775,64 @@ test_168_ac1_8_symlink() {
     unlink "$fifo"
 }
 
+test_168_ac1_8_temp_file() {
+    # the temporary file the pid is written to is created exclusively under a random name (mktemp): no predictable name to plant
+    # a link at or to leave a stale file at, and it never outlives the run
+    local src lockp
+    new_repo
+    g branch feat/t1
+    WT_LOCK_STUB=record w add feat/t1
+    lockp="$repo/.git/wt-sh.feat-t1.lock"
+    src=$(awk -v l="$lockp" '$2 == l {print $1}' "$sd/lnlog" | head -1)
+    check "#168-AC1.8 add succeeds and the lock is created by linking a temporary file" bash -c '[ '"$rc"' -eq 0 ] && [ -n "'"$src"'" ]'
+    check "#168-AC1.8 the temporary file has no predictable name (not <lock>.<pid>.tmp)" bash -c '! [[ "'"$src"'" =~ \.[0-9]+\.tmp$ ]] && [[ "'"$src"'" == "'"$lockp"'".* ]]'
+    check "#168-AC1.8 no temporary file or lock is left behind" bash -c '! ls "'"$repo"'"/.git/wt-sh.* >/dev/null 2>&1'
+    # a symlink planted at the old predictable name does not matter any more: sweep a range of pids
+    new_repo
+    g branch feat/t2
+    lockp="$repo/.git/wt-sh.feat-t2.lock"
+    local k decoy="$work/decoy-fifo$n"
+    mkfifo "$decoy"
+    for k in $(seq "$(($$ - 200))" "$(($$ + 3000))"); do ln -s "$decoy" "$lockp.$k.tmp"; done
+    WT_LOCK_STUB=record W_TIMEOUT=30 w add feat/t2
+    src=$(awk -v l="$lockp" '$2 == l {print $1}' "$sd/lnlog" | head -1)
+    check "#168-AC1.8 planted links at <lock>.<pid>.tmp are not used: the lock is linked from another, regular file, and the run succeeds" bash -c '[ '"$rc"' -eq 0 ] && [ -n "'"$src"'" ] && [ ! -L "'"$src"'" ] && ! [ -L "'"$lockp"'" ]'
+    # a stale temporary file of an earlier run never blocks a create
+    new_repo
+    g branch feat/t3
+    lockp="$repo/.git/wt-sh.feat-t3.lock"
+    : >"$lockp.stale"
+    for k in $(seq "$(($$ - 200))" "$(($$ + 3000))"); do : >"$lockp.$k.tmp"; done
+    w add feat/t3
+    check "#168-AC1.8 stale temporary files next to the lock never block a create: add succeeds without waiting" rc_is 0
+    # a run killed between the temporary file and the link leaves nothing
+    new_repo
+    g branch feat/t4
+    (WT_LOCK_STUB=hang W_TIMEOUT=60 runw "$work/h" add feat/t4) &
+    local bgp=$! i
+    for i in $(seq 1 100); do [ -s "$sd/ln.pid" ] && break; sleep 0.1; done
+    check "#168-AC1.8 (setup) the run reached the link step" test -s "$sd/ln.pid"
+    kill -TERM "$(cat "$sd/ln.pid")" 2>/dev/null
+    kill "$(cat "$sd/ln.sleep")" 2>/dev/null
+    wait "$bgp"
+    check "#168-AC1.8 a run killed after the temporary file was made leaves no temporary file behind" bash -c '! ls "'"$repo"'"/.git/wt-sh.feat-t4.lock.* >/dev/null 2>&1'
+}
+
+test_168_ac1_10_last_try() {
+    # the lock is gone when read and has been re-created by the next holder by the time the run looks again, on the last try as on
+    # every other: that is a holder, not an unreadable lock
+    new_repo
+    g branch feat/lt
+    WT_LOCK_STUB=recreate W_TIMEOUT=40 w add feat/lt
+    check "#168-AC1.10 a lock that is readable when looked at again ends with the 'holds' refusal, not 'cannot be read' (per-name lock)" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "another wt.sh run holds" <<<"$1" && ! grep -qF "cannot be read" <<<"$1"' _ "$err"
+    new_repo
+    pr_head 7
+    mkdir -p "$work/xdg-lt$n/elysium-reviews"
+    chmod 700 "$work/xdg-lt$n/elysium-reviews"
+    W_XDG="$work/xdg-lt$n" WT_LOCK_STUB=recreate W_TIMEOUT=40 w review add 7 "$PRSHA"
+    check "#168-AC1.10 the same for the review lock" bash -c '[ '"$rc"' -eq 1 ] && grep -qF "another wt.sh run holds" <<<"$1" && ! grep -qF "cannot be read" <<<"$1"' _ "$err"
+}
+
 # ---- #129-AC3: the docs ----------------------------------------------------------------------------------------------------
 
 test_129_ac3_docs() {
@@ -1804,7 +1862,7 @@ all_tests=(test_ac1_add test_ac1_1_inputs test_ac1_2_boundaries test_ac1_3_state
     test_ac2_6_partial test_ac2_7_idempotence test_ac2_9_environment test_ac2_10_observability test_ac3_symlinks test_ac3_rm_symlinked_parents test_ac3_links_inside test_ac3_outside_and_unregistered \
     test_ac4_docs test_129_ac1_add test_129_ac1_1_inputs test_129_ac1_3_state test_129_ac1_5_concurrency test_129_ac1_6_partial \
     test_129_ac1_head test_129_ac1_8_permissions test_129_ac1_9_environment test_129_ac2_rm test_129_ac2_3_state test_129_ac2_6_partial test_129_ac2_8_permissions \
-    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_labels test_129_labels_prune test_168_ac1_2_waits test_168_ac2_unwritable test_168_ac1_8_symlink test_168_ac1_5_repeat test_129_ac3_docs test_lint)
+    test_129_ac2_4_prune test_129_ac2_links_modes test_129_ac1_5_lock_order test_129_labels test_129_labels_prune test_168_ac1_2_waits test_168_ac2_unwritable test_168_ac1_8_symlink test_168_ac1_8_temp_file test_168_ac1_10_last_try test_168_ac1_5_repeat test_129_ac3_docs test_lint)
 # with arguments, only those test functions run (while iterating on one fix)
 [ "$#" -eq 0 ] || all_tests=("$@")
 for fn in "${all_tests[@]}"; do

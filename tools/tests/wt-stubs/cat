@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stub cat for tools/tests/wt-tools.sh: behaves as cat, except that with WT_LOCK_STUB set it plays a lock whose holder keeps
 # releasing it: a read of a *.lock file fails because the file is gone ("vanish": removed by this read), or alternates between
-# an empty read and a vanished one ("flaky": odd reads are empty, even reads remove the file and fail). The stub ln makes the
+# an empty read and a vanished one ("flaky": odd reads are empty, even reads remove the file and fail), or fails to read a lock
+# that is there and readable, as when another holder has just created it ("recreate"). The stub ln makes the
 # create fail every time, so the holder is always "just gone" by the time the lock is read.
 last="${*: -1}"
 case "${WT_LOCK_STUB:-}:$last" in
@@ -9,6 +10,7 @@ case "${WT_LOCK_STUB:-}:$last" in
         /bin/rm -f -- "$last"
         exit 1
         ;;
+    recreate:*.lock) exit 1 ;;
     flaky:*.lock)
         n=$(($(cat "$STUB_DIR/catn" 2>/dev/null || echo 0) + 1))
         echo "$n" >"$STUB_DIR/catn"

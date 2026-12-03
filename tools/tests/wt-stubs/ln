@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
-# Stub ln for tools/tests/wt-tools.sh: behaves as ln, except that with WT_LOCK_STUB set, creating a *.lock link always fails
-# after leaving an empty lock file behind (another run "holds" it); see the stub cat.
+# Stub ln for tools/tests/wt-tools.sh: behaves as ln, except for WT_LOCK_STUB (with a *.lock destination):
+#   vanish, flaky, recreate  creating the lock always fails after leaving an empty lock file behind (another run "holds" it); see
+#                            the stub cat
+#   record                   logs "<source> <destination>" in $STUB_DIR/lnlog, then links
+#   hang                     writes the caller's pid to $STUB_DIR/ln.pid and waits (a run killed between the temp file and the link)
 last="${*: -1}"
 case "${WT_LOCK_STUB:-}:$last" in
-    vanish:*.lock | flaky:*.lock)
+    vanish:*.lock | flaky:*.lock | recreate:*.lock)
         : >"$last"
         echo "ln: stub: failed to create hard link '$last': File exists" >&2
         exit 1
+        ;;
+    record:*.lock)
+        printf '%s %s\n' "${*: -2:1}" "$last" >>"$STUB_DIR/lnlog"
+        ;;
+    hang:*.lock)
+        echo "$$" >"$STUB_DIR/ln.sleep"
+        echo "$PPID" >"$STUB_DIR/ln.pid"
+        exec sleep 30
         ;;
 esac
 exec /bin/ln "$@"
