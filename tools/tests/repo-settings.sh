@@ -539,6 +539,14 @@ t_ac4_docs() { # the paragraph exists and states the values the script asserts (
         grep -qF -- "$s" "$doc" && ok "#82-AC4 workflow.md mentions $s" || { out="$s"; bad "#82-AC4 workflow.md lacks: $s"; }
     done
     sed -n '/^### Releasing/,/^### Checks on/p' "$doc" | grep -qF "tools/check-repo-settings.sh" && ok "#82-AC4 the release steps run the settings check" || { out=""; bad "#82-AC4 the release steps lack the settings check"; }
+    # #177-AC1.1: the match is followed by more than 64 KiB (past the pipe buffer): the old `sed | grep -qF` form failed on the
+    # SIGPIPE of the sed that was still writing; the check must pass whatever follows the match
+    local big="$work/big-workflow.md"
+    { printf '### Releasing\ntools/check-repo-settings.sh\n'; awk 'BEGIN { for (i = 0; i < 4000; i++) print "filler line " i " of the releasing section, long enough to pass the pipe buffer" }'; printf '### Checks on\n'; } >"$big"
+    section_mentions "$big" '^### Releasing' '^### Checks on' "tools/check-repo-settings.sh" && ok "#177-AC1.1 #82-AC4 check: a match followed by more than 64 KiB still passes" || { out=""; bad "#177-AC1.1 #82-AC4 check fails when more than 64 KiB follows the match"; }
+    section_mentions "$big" '^### Releasing' '^### Checks on' "no such text" && { out=""; bad "#177-AC1.2 #82-AC4 check: no match must fail"; } || ok "#177-AC1.2 #82-AC4 check: no match still fails"
+    : >"$work/empty.md"
+    section_mentions "$work/empty.md" '^### Releasing' '^### Checks on' "x" && { out=""; bad "#177-AC1.2 #82-AC4 check: an empty section must fail"; } || ok "#177-AC1.2 #82-AC4 check: an empty section still fails"
     [ -f "$tools/../.github/CODEOWNERS" ] && ok "#82-AC3 .github/CODEOWNERS exists" || { out=""; bad "#82-AC3 .github/CODEOWNERS is missing"; }
 }
 

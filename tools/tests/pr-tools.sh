@@ -789,6 +789,22 @@ test_ac3_attribution() {
         v 7 comment "$(body_file att "$text")"
         check "#71-AC3 a body with a tool-attribution line is refused (exit 1, nothing posted): ${text//$'\n'/ | }" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(calls)"' -eq 0 ] && grep -qi "attribution" <<<"$1"' _ "$err"
     done
+    # #177-AC1.1: the attribution line comes first and about 64 KiB of text follows (the body limit is 65536 characters): the
+    # old `| grep -qE` form lost the check when the producer was cut off by SIGPIPE; the body is still refused
+    local filler
+    filler="$(awk 'BEGIN { for (i = 0; i < 1000; i++) printf "%-63s\n", "filler line " i " of the review body" }')"
+    new_world
+    put_pr 7
+    v 7 comment "$(body_file att "Generated with Tool"$'\n'"$filler")"
+    check "#177-AC1.1 an attribution line followed by about 64 KiB is still refused (exit 1, nothing posted)" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(calls)"' -eq 0 ] && grep -qi "attribution" <<<"$1"' _ "$err"
+    new_world
+    put_pr 7
+    v 7 comment "$(body_file att "$filler")"
+    check "#177-AC1.2 the same long body with no attribution line is accepted" rc_is 0
+    new_world
+    put_pr 7
+    v 7 comment "$(body_file att "A line first."$'\n'"Generated with Tool"$'\n'"Co-Authored-By: X <x@y.z>")"
+    check "#177-AC1.2 with several attribution lines the body is still refused" bash -c '[ '"$rc"' -eq 1 ] && grep -qi "attribution" <<<"$1"' _ "$err"
     new_world
     put_pr 7
     v 7 comment "$(body_file att $'A review that says the commit message was generated with care.')"
@@ -934,6 +950,22 @@ FAKE
     check "#71-AC3.3 GH_ERR is at most 400 bytes and valid UTF-8 (cut on a character boundary)" bash -c '[ "$(wc -c <"'"$work"'/err1")" -le 400 ] && iconv -f UTF-8 -t UTF-8 "'"$work"'/err1" >/dev/null'
     check "#71-AC3.3 GH_ERR is cleared by the next call" bash -c '[ ! -s "'"$work"'/err2" ]'
     check "#71-AC3.3 the library calls printed nothing" eq "$out2" ""
+    # #177-AC1.1: gh's error text is far longer than the pipe buffer, and the status line comes first: the old `| head -1` and
+    # `| head -c 400` cut their producers off, and under set -e -o pipefail that ended the caller; the kind is still found
+    cat >"$fake" <<'FAKE'
+#!/usr/bin/env bash
+printf 'gh: server trouble (HTTP 503)\n' >&2
+awk 'BEGIN { for (i = 0; i < 20000; i++) print "HTTP 200 filler line " i }' >&2
+exit 1
+FAKE
+    chmod +x "$fake"
+    out2=$(env -i PATH="$PATH" HOME="$work/home" TICKET_TIMEOUT=5 TICKET_SLEEP=true bash -c 'set -euo pipefail; . "$1/gh-lib.sh"; trap '"'"'printf "%s %s" "${GH_KIND-}" "${#GH_ERR}"'"'"' EXIT; gh_call one "$2" fail' _ "$tools" "$fake" 2>&1)
+    check "#177-AC1.1 gh_call: the status of the first HTTP line is used though 180 KB follow, under set -e -o pipefail" eq "${out2%% *}" "server"
+    check "#177-AC1.1 gh_call: GH_ERR is cut to 400 bytes though gh wrote 180 KB" eq "${out2#* }" "400"
+    : >"$fake"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fake"
+    out2=$(env -i PATH="$PATH" HOME="$work/home" TICKET_TIMEOUT=5 TICKET_SLEEP=true bash -c 'set -uo pipefail; . "$1/gh-lib.sh"; trap '"'"'printf "%s [%s]" "${GH_KIND-}" "${GH_ERR-}"'"'"' EXIT; gh_call one "$2" fail' _ "$tools" "$fake" 2>&1)
+    check "#177-AC1.2 gh_call: a command that says nothing gives an empty GH_ERR and no HTTP kind" eq "$out2" "other []"
 }
 
 test_ac3_9_docs_and_lint() {

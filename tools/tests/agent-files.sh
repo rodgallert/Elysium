@@ -70,6 +70,16 @@ for t in Edit NotebookEdit; do check "#169-AC1.8 bookkeeper: no $t" lacks .claud
 for t in Read Grep Glob Bash Edit Write; do
     check "#169-AC1 engineer: lists $t" has_tool .claude/agents/engineer.md "$t"
 done
+# #177-AC1.1: the match comes first and more than 64 KiB of tools follow (past the pipe buffer): the old `| grep -qx` helper
+# failed on the SIGPIPE of the producer; #177-AC1.2: no match still fails, and the first of several matches is the one found
+big_tools="$(mktemp)"
+{ printf -- '---\ntools: Read'; awk 'BEGIN { for (i = 0; i < 12000; i++) printf ", Tool%05d", i }'; printf '\n---\n'; } >"$big_tools"
+check "#177-AC1.1 has_tool finds the first of 12000 tools" has_tool "$big_tools" Read
+check "#177-AC1.1 has_tool finds the last of 12000 tools" has_tool "$big_tools" Tool11999
+check "#177-AC1.2 has_tool still fails for a tool that is not listed" lacks "$big_tools" Nothing
+printf -- '---\ntools:\n---\n' >"$big_tools"
+check "#177-AC1.2 has_tool fails for an empty tools list" lacks "$big_tools" Read
+rm -f "$big_tools"
 check "#169-AC1 reviewer: lists Read" has_tool .claude/agents/reviewer.md Read
 check "#169-AC1 reviewer: lists Bash" has_tool .claude/agents/reviewer.md Bash
 check "#169-AC1 bookkeeper: lists Bash" has_tool .claude/agents/bookkeeper.md Bash
