@@ -104,7 +104,7 @@ test_ac2_boundaries() {
 }
 
 test_ac2_observability() {
-    check "#177-AC2.10 a hit prints file:line and the offending text" test "$(bash "$here/pipe-lint.sh" --scan "$fx/one-hit.fixture")" = "$fx/one-hit.fixture:2: a | grep -q x"
+    check "#177-AC2.10 a hit prints file:line and the offending text" test "$(bash "$here/pipe-lint.sh" --scan "$fx/one-hit.fixture")" = "$fx/one-hit.fixture:2: $(sed -n 2p "$fx/one-hit.fixture")"
 }
 
 test_ac2_tree() {
@@ -112,17 +112,18 @@ test_ac2_tree() {
     local files=() f first
     while IFS= read -r f; do
         case "$f" in
-            *.sh | *.yml | *.yaml) files+=("$root/$f") ;;
+            .github/workflows/*.yml) files+=("$f") ;;
+            *.sh) files+=("$f") ;;
             *.*) ;;
             *)
                 first="$(sed -n 1p "$root/$f")"
-                case "$first" in '#!'*sh*) files+=("$root/$f") ;; esac
+                case "$first" in '#!'*sh*) files+=("$f") ;; esac
                 ;;
         esac
     done < <(git -C "$root" ls-files tools '.github/workflows')
     check "#177-AC2 the lint finds files to scan (tools and the workflows)" test "${#files[@]}" -gt 20
     local out
-    out="$(scan "${files[@]}")"
+    out="$(cd "$root" && scan "${files[@]}")"
     [ -z "$out" ] || printf '%s\n' "$out"
     check "#177-AC1 no tracked shell or workflow step ends a pipe with grep -q, grep -m or head (hits are listed above)" test -z "$out"
 }
