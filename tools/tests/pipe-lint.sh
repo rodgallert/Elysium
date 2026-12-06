@@ -96,6 +96,7 @@ test_ac2_flagged() {
     check "#177-AC2.1 flagged: the grouping form with braces" flagged flag-group
     check "#177-AC2.1 flagged: a ( attached to the command word" flagged flag-paren-attached
     check "#177-AC2.1 flagged: timeout 5 grep -q" flagged flag-timeout
+    check "#177-AC2.1 flagged: timeout -k 5 10 grep -q (an option with a value)" flagged flag-timeout-k
 }
 
 test_ac2_passing() {
@@ -135,6 +136,38 @@ tree_run() {
     [ -z "$out" ] || printf '%s\n' "$out"
     tree_verdict "$rc" "$out"
 }
+# tree_check <name> <file>...: the tree check: the scan's hits are printed, then the verdict is a check named <name>
+tree_check() {
+    local name="$1"
+    shift
+    check "$name" tree_run "$@"
+}
+# is_scan_target <tracked path>: a file the tree scan reads as shell or as a workflow or action
+is_scan_target() {
+    case "$1" in
+        .github/workflows/*.yml | .github/actions/*.yml | .github/actions/*/*.yml | .github/actions/*/*.yaml | .github/actions/*/*/*.yml | .github/actions/*/*/*.yaml) return 0 ;;
+        *.sh) return 0 ;;
+    esac
+    return 1
+}
+# hit_output <exit status>: what the suite prints when the tree scan reports a hit (or none) with that status
+hit_output() {
+    ( stub_rc="$1"
+      scan() { [ "$stub_rc" -ne 1 ] || echo "tools/x.sh:3: the hit text"; return "$stub_rc"; }
+      tree_check "#177-AC2.10 probe" x ) 2>&1
+}
+hit_before_fail() {
+    local o h f
+    o="$(hit_output 1)"
+    h="$(grep -n 'tools/x.sh:3: the hit text' <<<"$o" | cut -d: -f1)"
+    f="$(grep -n '^FAIL' <<<"$o" | cut -d: -f1)"
+    [ -n "$h" ] && [ -n "$f" ] && [ "$h" -lt "$f" ]
+}
+clean_prints_no_hit() {
+    local o
+    o="$(hit_output 0)"
+    [ -z "$o" ]
+}
 # stub_tree <exit status>: tree_run with a scan that prints nothing and exits with the status
 stub_tree() { ( stub_rc="$1"; scan() { return "$stub_rc"; }; tree_run x ); }
 # the lint's own exit status and its ok line
@@ -153,6 +186,12 @@ test_ac2_clean_and_closed() {
     check "#177-AC2 the tree check runs the scan and applies the verdict: a clean scan passes" stub_tree 0
     check "#177-AC2 the tree check fails when the scan it runs exits 2" not stub_tree 2
     check "#177-AC2 the tree check fails when the scan it runs exits 1 with no text" not stub_tree 1
+    check "#177-AC2.10 the tree check prints the file:line of a hit above its FAIL line" hit_before_fail
+    check "#177-AC2.10 a clean tree check prints no hit text and no FAIL line" clean_prints_no_hit
+    check "#177-AC2 a top-level .github/actions/*.yaml is scanned like a .yml" is_scan_target .github/actions/x.yaml
+    check "#177-AC2 a top-level .github/actions/*.yml is scanned" is_scan_target .github/actions/x.yml
+    check "#177-AC2 a nested action.yaml is scanned" is_scan_target .github/actions/release-image/action.yaml
+    check "#177-AC2 a .md under .github/actions is not scanned" not is_scan_target .github/actions/README.md
 }
 
 test_ac2_tree() {
@@ -161,8 +200,7 @@ test_ac2_tree() {
     local files=() f first
     while IFS= read -r f; do
         case "$f" in
-            .github/workflows/*.yml | .github/actions/*.yml | .github/actions/*/*.yml | .github/actions/*/*.yaml | .github/actions/*/*/*.yml | .github/actions/*/*/*.yaml) files+=("$f") ;;
-            *.sh) files+=("$f") ;;
+            *.sh | .github/*) is_scan_target "$f" && files+=("$f") ;;
             *.*) ;;
             Prince/*) ;;
             *)
@@ -173,7 +211,7 @@ test_ac2_tree() {
     done < <(git -C "$root" ls-files tools Prince '.github/workflows' '.github/actions')
     check "#177-AC2 the lint finds files to scan (tools and the workflows)" test "${#files[@]}" -gt 20
     check "#177-AC1 the scan covers Prince/*.sh and the composite action" bash -c 'printf "%s\n" "$@" | grep -x "Prince/env-check.sh" >/dev/null && printf "%s\n" "$@" | grep -x ".github/actions/release-image/action.yml" >/dev/null' _ "${files[@]}"
-    check "#177-AC1 no tracked shell or workflow step ends a pipe with grep -q, grep -m or head, and the scan itself ran (hits are listed above)" tree_run "${files[@]}"
+    tree_check "#177-AC1 no tracked shell or workflow step ends a pipe with grep -q, grep -m or head, and the scan itself ran (hits are listed above)" "${files[@]}"
 }
 
 for fn in test_ac2_clean_and_closed test_ac2_flagged test_ac2_passing test_ac2_boundaries test_ac2_observability test_ac2_tree; do
