@@ -1784,7 +1784,7 @@ test_168_ac1_8_temp_file() {
     g branch feat/t1
     WT_LOCK_STUB=record w add feat/t1
     lockp="$repo/.git/wt-sh.feat-t1.lock"
-    src=$(awk -v l="$lockp" '$2 == l {print $1}' "$sd/lnlog" | head -1)
+    src=$(awk -v l="$lockp" '$2 == l {print $1; exit}' "$sd/lnlog")
     check "#168-AC1.8 add succeeds and the lock is created by linking a temporary file" bash -c '[ '"$rc"' -eq 0 ] && [ -n "'"$src"'" ]'
     check "#168-AC1.8 the temporary file has no predictable name (not <lock>.<pid>.tmp)" bash -c '! [[ "'"$src"'" =~ \.[0-9]+\.tmp$ ]] && [[ "'"$src"'" == "'"$lockp"'".* ]]'
     check "#168-AC1.8 no temporary file or lock is left behind" bash -c '! ls "'"$repo"'"/.git/wt-sh.* >/dev/null 2>&1'
@@ -1796,7 +1796,7 @@ test_168_ac1_8_temp_file() {
     mkfifo "$decoy"
     for k in $(seq "$(($$ - 200))" "$(($$ + 3000))"); do ln -s "$decoy" "$lockp.$k.tmp"; done
     WT_LOCK_STUB=record W_TIMEOUT=30 w add feat/t2
-    src=$(awk -v l="$lockp" '$2 == l {print $1}' "$sd/lnlog" | head -1)
+    src=$(awk -v l="$lockp" '$2 == l {print $1; exit}' "$sd/lnlog")
     check "#168-AC1.8 planted links at <lock>.<pid>.tmp are not used: the lock is linked from another, regular file, and the run succeeds" bash -c '[ '"$rc"' -eq 0 ] && [ -n "'"$src"'" ] && [ ! -L "'"$src"'" ] && ! [ -L "'"$lockp"'" ]'
     # a stale temporary file of an earlier run never blocks a create
     new_repo
