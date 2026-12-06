@@ -57,7 +57,11 @@ function early_exit(seg,    n, w, i, k, word) {
         if (word == "timeout") {
             # timeout [options] <duration> <command>: skip its options and the duration
             k++
-            while (k <= n && (w[k] ~ /^-/ || w[k] == "")) k++
+            while (k <= n && (w[k] ~ /^-/ || w[k] == "")) {
+                # -k and -s (and their long forms written apart from the value) take the next word as their value
+                if (w[k] == "-k" || w[k] == "-s" || w[k] == "--kill-after" || w[k] == "--signal") k++
+                k++
+            }
             if (k <= n && w[k] ~ /^[0-9.]+[smhd]?$/) k++
             continue
         }

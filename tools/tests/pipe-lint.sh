@@ -128,24 +128,22 @@ test_ac2_observability() {
 not() { ! "$@"; }
 # tree_verdict <scan exit status> <scan output>: the tree is clean only when the scan exited 0 and printed nothing
 tree_verdict() { [ "$1" -eq 0 ] && [ -z "$2" ]; }
-# tree_run <file>...: lints the files from the repository root and gives the verdict (the tree check calls this)
-tree_run() {
-    local out rc
+
+# tree_check <name> <file>...: the tree check. The scan runs outside check (which hides its output) so its hits are printed
+# above the FAIL line; the verdict is a check named <name>, and the function returns that verdict
+tree_check() {
+    local name="$1" out rc
+    shift
     out="$(cd "$root" && scan "$@")"
     rc=$?
     [ -z "$out" ] || printf '%s\n' "$out"
+    check "$name" tree_verdict "$rc" "$out"
     tree_verdict "$rc" "$out"
-}
-# tree_check <name> <file>...: the tree check: the scan's hits are printed, then the verdict is a check named <name>
-tree_check() {
-    local name="$1"
-    shift
-    check "$name" tree_run "$@"
 }
 # is_scan_target <tracked path>: a file the tree scan reads as shell or as a workflow or action
 is_scan_target() {
     case "$1" in
-        .github/workflows/*.yml | .github/actions/*.yml | .github/actions/*/*.yml | .github/actions/*/*.yaml | .github/actions/*/*/*.yml | .github/actions/*/*/*.yaml) return 0 ;;
+        .github/workflows/*.yml | .github/actions/*.yml | .github/actions/*.yaml | .github/actions/*/*.yml | .github/actions/*/*.yaml | .github/actions/*/*/*.yml | .github/actions/*/*/*.yaml) return 0 ;;
         *.sh) return 0 ;;
     esac
     return 1
@@ -168,8 +166,8 @@ clean_prints_no_hit() {
     o="$(hit_output 0)"
     [ -z "$o" ]
 }
-# stub_tree <exit status>: tree_run with a scan that prints nothing and exits with the status
-stub_tree() { ( stub_rc="$1"; scan() { return "$stub_rc"; }; tree_run x ); }
+# stub_tree <exit status>: tree_check with a scan that prints nothing and exits with the status
+stub_tree() { ( stub_rc="$1"; scan() { return "$stub_rc"; }; tree_check "#177-AC2 stub" x ); }
 # the lint's own exit status and its ok line
 scan_rc() { bash "$here/pipe-lint.sh" --scan "$@" >/dev/null 2>&1; echo $?; }
 ok_lines() { env -u CI -u GITHUB_ACTIONS TEST_FILTER='#177-AC2.2 an empty file passes' bash "$here/pipe-lint.sh" 2>&1 | grep -c '^pipe-lint: ok'; }
