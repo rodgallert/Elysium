@@ -533,12 +533,15 @@ t_ac3_ref_label() { # round 2: with a ref the lines name it
 
 # ---- #82-AC4: docs --------------------------------------------------------------------------------------------------
 
+# section_mentions <file> <start regex> <end regex> <text>: the lines from the start to the end line hold the text (fixed string)
+section_mentions() { sed -n "/$2/,/$3/p" "$1" | grep -F -- "$4" >/dev/null; }
+
 t_ac4_docs() { # the paragraph exists and states the values the script asserts (the read-through checks the rest)
     local doc="$tools/../Docs/workflow.md"
     for s in all_external_contributors "tools/check-repo-settings.sh" "CODEOWNERS" "dismiss_stale_reviews_on_push" "15368" "Dependabot alerts" "security updates"; do
         grep -qF -- "$s" "$doc" && ok "#82-AC4 workflow.md mentions $s" || { out="$s"; bad "#82-AC4 workflow.md lacks: $s"; }
     done
-    sed -n '/^### Releasing/,/^### Checks on/p' "$doc" | grep -qF "tools/check-repo-settings.sh" && ok "#82-AC4 the release steps run the settings check" || { out=""; bad "#82-AC4 the release steps lack the settings check"; }
+    section_mentions "$doc" '^### Releasing' '^### Checks on' "tools/check-repo-settings.sh" && ok "#82-AC4 the release steps run the settings check" || { out=""; bad "#82-AC4 the release steps lack the settings check"; }
     # #177-AC1.1: the match is followed by more than 64 KiB (past the pipe buffer): the old `sed | grep -qF` form failed on the
     # SIGPIPE of the sed that was still writing; the check must pass whatever follows the match
     local big="$work/big-workflow.md"

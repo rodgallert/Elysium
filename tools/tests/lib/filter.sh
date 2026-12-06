@@ -67,7 +67,7 @@ filter_site_gate() {
 }
 
 filter_run() {
-    if [ -z "${TEST_FILTER:-}" ] || declare -f "$1" | grep -qF -- "$TEST_FILTER"; then
+    if [ -z "${TEST_FILTER:-}" ] || declare -f "$1" | grep -F -- "$TEST_FILTER" >/dev/null; then
         "$1"
     else
         filter_groups=$((filter_groups + 1))

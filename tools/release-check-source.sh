@@ -48,7 +48,7 @@ pinned="$(docker compose -f docker-compose.prod.yml config --no-interpolate --fo
 built_from=""
 while IFS= read -r image; do
     name="$registry/$owner/$image"
-    line="$(grep -F "$name:$version@" <<<"$pinned" | head -1 || true)"
+    line="$(grep -F "$name:$version@" <<<"$pinned" | sed -n 1p || true)"
     [ -n "$line" ] || fail "docker-compose.prod.yml doesn't pin $image at $version with a digest; run the prepare run"
     digest="${line##*@}"
 

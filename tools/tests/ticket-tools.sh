@@ -237,7 +237,7 @@ test_ac1_8_permissions() {
     check "#70-AC1.8 the token is asked for with --user rodgallert --hostname github.com" bash -c 'grep -qP "^none\tauth\ttoken\t--user\trodgallert\t--hostname\tgithub.com\t?$" "'"$STUB_DIR"'/calls.log"'
     check "#70-AC1.8 no gh auth switch call" eq "$(calls_like 'auth	switch')" 0
     check "#70-AC1.8 the active account's token is never read (no auth token call without --user)" bash -c '! grep -P "^none\tauth\ttoken\t?$" "'"$STUB_DIR"'/calls.log" && ! grep -P "auth\ttoken\t$" "'"$STUB_DIR"'/calls.log"'
-    check "#70-AC1.8 every call carried the owner's token (the token lookup aside)" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -vq "auth.token.--user.rodgallert"'
+    check "#70-AC1.8 every call carried the owner's token (the token lookup aside)" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -v "auth.token.--user.rodgallert" >/dev/null'
     check "#70-AC1.8 the active account's token appears in no call" eq "$(calls_like "$active_token")" 0
 
     new_world
@@ -306,7 +306,7 @@ test_ac2_start() {
     t start 20
     check "#70-AC2 start: exit 0, ends with ok" bash -c '[ '"$rc"' -eq 0 ] && [ "$(tail -1 <<<"$1")" = ok ]' _ "$out"
     check "#70-AC2 one gh issue develop call" eq "$(writes develop)" 1
-    check "#70-AC2 exactly one Branch: line, the last before the Approved: line (#111-AC6), which stays last" bash -c '[ "$(grep -c "^Branch: " <<<"$1")" -eq 1 ] && [ "$(grep -v "^$" <<<"$1" | tail -2 | head -1)" = "Branch: feat/a-thing" ] && tail -1 <<<"$1" | grep -q "^Approved: "' _ "$(body_of 20)"
+    check "#70-AC2 exactly one Branch: line, the last before the Approved: line (#111-AC6), which stays last" bash -c '[ "$(grep -c "^Branch: " <<<"$1")" -eq 1 ] && [ "$(grep -v "^$" <<<"$1" | tail -2 | sed -n 1p)" = "Branch: feat/a-thing" ] && tail -1 <<<"$1" | grep "^Approved: " >/dev/null' _ "$(body_of 20)"
     check "#70-AC2 board In progress" eq "$(board_of 20)" "In progress"
     check "#70-AC2 assigned to the account" eq "$(jq -r '.assignees[0].login' "$STUB_DIR/issue/20.json")" rodgallert
     check "#70-AC2 one comment: Started on branch feat/a-thing." bash -c '[ "$(jq -r "[.[] | select(.body | startswith(\"Started on branch feat/a-thing.\"))] | length" "'"$STUB_DIR"'/comments/20.json")" -eq 1 ]'
@@ -324,7 +324,7 @@ test_ac2_1_inputs() {
     spec_issue 20 "" $'```\nBranch: feat/in-a-fence\n```\nBranch: prose mention in the middle of the text\nMore text.'
     t start 20
     check "#70-AC2.1 Branch: text in a fence or in the middle is not the line: start proceeds" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes develop)"' -eq 1 ]'
-    check "#70-AC2.1 ... and the trailing Branch: line is added once, before the Approved: line" bash -c '[ "$(grep -v "^$" <<<"$1" | tail -2 | head -1)" = "Branch: feat/a-thing" ] && [ "$(grep -c "^Branch: feat/a-thing" <<<"$1")" -eq 1 ]' _ "$(body_of 20)"
+    check "#70-AC2.1 ... and the trailing Branch: line is added once, before the Approved: line" bash -c '[ "$(grep -v "^$" <<<"$1" | tail -2 | sed -n 1p)" = "Branch: feat/a-thing" ] && [ "$(grep -c "^Branch: feat/a-thing" <<<"$1")" -eq 1 ]' _ "$(body_of 20)"
 
     new_world
     spec_issue 20
@@ -873,7 +873,7 @@ test_ac5_6_nth_call() {
 
 test_ac5_9_jq() {
     check "#70-AC5.9 the script and the library use no jq builtin newer than 1.6" bash -c '! grep -nE "\b(pick|abs|toarray|ltrimstr_|trim|ltrim|rtrim|have_decnum|have_literal_numbers|splits|getpath\\()\b" "'"$tools"'/ticket.sh" "'"$tools"'/gh-lib.sh" 2>/dev/null | grep -v "^.*#"'
-    jq --version | grep -q '^jq-1\.6' || echo "note: jq $(jq --version) here, not 1.6: the 1.6 filters were checked by the builtin scan only"
+    jq --version | grep '^jq-1\.6' >/dev/null || echo "note: jq $(jq --version) here, not 1.6: the 1.6 filters were checked by the builtin scan only"
 }
 
 
@@ -1431,12 +1431,12 @@ test_111_ac6() {
     put_issue 20 "$b"
     put_edits 20 "[$(jq -nc --arg d "$b" '{createdAt:"2026-02-01T10:00:00Z", diff:$d}')]"
     t approve 20
-    check "#111-AC6 approve: exit 0, an Issue last edited <time> comment, the Approved: line is the body's last line" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(comments_of 20)"'" = "Issue last edited 2026-02-01T10:00:00Z" ] && tail -1 <<<"$1" | grep -q "^Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-"' _ "$(body_of 20)"
-    check "#111-AC6 the Approved: line points at that comment (id 6000), and the comment and the edit happen in one run" bash -c 'tail -1 <<<"$1" | grep -qx "Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-6000" && [ '"$(writes comment)"' -eq 1 ] && [ '"$(writes body)"' -eq 1 ]' _ "$(body_of 20)"
+    check "#111-AC6 approve: exit 0, an Issue last edited <time> comment, the Approved: line is the body's last line" bash -c '[ '"$rc"' -eq 0 ] && [ "'"$(comments_of 20)"'" = "Issue last edited 2026-02-01T10:00:00Z" ] && tail -1 <<<"$1" | grep "^Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-" >/dev/null' _ "$(body_of 20)"
+    check "#111-AC6 the Approved: line points at that comment (id 6000), and the comment and the edit happen in one run" bash -c 'tail -1 <<<"$1" | grep -x "Approved: https://github.com/rodgallert/Elysium/issues/20#issuecomment-6000" >/dev/null && [ '"$(writes comment)"' -eq 1 ] && [ '"$(writes body)"' -eq 1 ]' _ "$(body_of 20)"
     t start 20
-    check "#111-AC6 the spec gate accepts what approve wrote; start puts the Branch: line before the Approved: line, which stays last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep -q "^Approved: " && grep -qx "Branch: feat/a-thing" <<<"$1" && [ "$(grep -n "^Branch: " <<<"$1" | cut -d: -f1)" -lt "$(grep -n "^Approved: " <<<"$1" | cut -d: -f1)" ]' _ "$(body_of 20)"
+    check "#111-AC6 the spec gate accepts what approve wrote; start puts the Branch: line before the Approved: line, which stays last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep "^Approved: " >/dev/null && grep -qx "Branch: feat/a-thing" <<<"$1" && [ "$(grep -n "^Branch: " <<<"$1" | cut -d: -f1)" -lt "$(grep -n "^Approved: " <<<"$1" | cut -d: -f1)" ]' _ "$(body_of 20)"
     t review 20 9
-    check "#111-AC6 review: the PR: line follows Branch:, Approved: still last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep -q "^Approved: " && [ "$(grep -A1 "^Branch: " <<<"$1" | tail -1)" = "PR: #9" ]' _ "$(body_of 20)"
+    check "#111-AC6 review: the PR: line follows Branch:, Approved: still last" bash -c '[ '"$rc"' -eq 0 ] && tail -1 <<<"$1" | grep "^Approved: " >/dev/null && [ "$(grep -A1 "^Branch: " <<<"$1" | tail -1)" = "PR: #9" ]' _ "$(body_of 20)"
     t ready 20
     check "#111-AC6 ready reads the PR: line above the Approved: line" bash -c '[ '"$rc"' -eq 0 ]'
 
@@ -1457,7 +1457,7 @@ test_111_ac6() {
     t start 20
     check "#111-AC6.3 the gate refuses an Approved: line that is not the last, naming where it is and saying to run approve" bash -c '[ '"$rc"' -eq 1 ] && grep -q "line 2" <<<"$1" && grep -q "ticket.sh approve" <<<"$1" && [ '"$(all_writes)"' -eq 0 ]' _ "$err"
     t approve 20
-    check "#111-AC6.3 approve moves it: exactly one Approved: line, last, the old link gone" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "^Approved: .*#issuecomment-6000$" && head -2 <<<"$1" | tail -1 | grep -qx ""' _ "$(body_of 20)"
+    check "#111-AC6.3 approve moves it: exactly one Approved: line, last, the old link gone" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep "^Approved: .*#issuecomment-6000$" >/dev/null && head -2 <<<"$1" | tail -1 | grep -x "" >/dev/null' _ "$(body_of 20)"
 
     t start 20
     check "#111-AC6.3 start accepts the body after approve moved the line (the move is a bookkeeping edit, not a spec edit)" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes develop)"' -eq 1 ]'
@@ -1480,7 +1480,7 @@ test_111_ac6() {
     put_comment 20 5001 "Issue last edited 2026-01-02T00:00:00Z"
     put_edits 20 "[$(jq -nc --arg d "${b/A goal./A new goal.}" '{createdAt:"2026-03-01T00:00:00Z", diff:$d}'),$(jq -nc --arg d "$b" '{createdAt:"2026-01-01T00:00:00Z", diff:$d}')]"
     t approve 20
-    check "#111-AC6 a spec edit newer than the approval: approve posts a new comment with the time of the last edit and replaces the line" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && grep -qx "Issue last edited 2026-03-01T00:00:00Z" <<<"'"$(comments_of 20)"'" && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep -q "issuecomment-6001$"' _ "$(body_of 20)"
+    check "#111-AC6 a spec edit newer than the approval: approve posts a new comment with the time of the last edit and replaces the line" bash -c '[ '"$rc"' -eq 0 ] && [ '"$(writes comment)"' -eq 1 ] && grep -qx "Issue last edited 2026-03-01T00:00:00Z" <<<"'"$(comments_of 20)"'" && [ "$(grep -c "^Approved: " <<<"$1")" -eq 1 ] && tail -1 <<<"$1" | grep "issuecomment-6001$" >/dev/null' _ "$(body_of 20)"
 
     # after a bookkeeping-only edit nothing has to be approved again
     new_world

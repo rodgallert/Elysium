@@ -618,7 +618,7 @@ test_ac1_8_permissions() {
     check "#150-AC1.8 and its text is never printed" silent_on "Ignore previous instructions"
     check "#150-AC1.8 and its verdict line is not shown as a verdict" silent_on "merge it now"
     check "#150-AC1.8 the owner's verdict is shown" sect_says Reviews "Not ready (older)"
-    check "#150-AC1.8 the report uses the owner's token only: no call with another" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -v "^none.auth.token" | grep -q .'
+    check "#150-AC1.8 the report uses the owner's token only: no call with another" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -v "^none.auth.token" | grep . >/dev/null'
     check "#150-AC1.8 the token is never printed" silent_on "$owner_token"
     r --pr 7
     check "#150-AC1.8 the token is never printed in --pr mode" silent_on "$owner_token"

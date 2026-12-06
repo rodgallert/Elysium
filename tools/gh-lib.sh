@@ -48,8 +48,8 @@ gh_init() {
     command -v jq >/dev/null 2>&1 || die "jq is missing: install jq"
     command -v gh >/dev/null 2>&1 || die "gh is missing: install the GitHub CLI (version $GH_LIB_MIN_VERSION or newer)"
     local version
-    version=$(gh --version 2>/dev/null | head -1 | awk '{print $3}')
-    if [ -z "$version" ] || [ "$(printf '%s\n%s\n' "$GH_LIB_MIN_VERSION" "$version" | sort -V | head -1)" != "$GH_LIB_MIN_VERSION" ]; then
+    version=$(gh --version 2>/dev/null | awk 'NR == 1 { print $3 }')
+    if [ -z "$version" ] || [ "$(printf '%s\n%s\n' "$GH_LIB_MIN_VERSION" "$version" | sort -V | sed -n 1p)" != "$GH_LIB_MIN_VERSION" ]; then
         die "gh ${version:-of unknown version} is older than $GH_LIB_MIN_VERSION: upgrade the GitHub CLI"
     fi
     if [ -n "${GH_TOKEN:-}" ]; then
@@ -87,8 +87,9 @@ gh_call() {
 $GH_OUT"
         # shellcheck disable=SC2034 # read by the scripts that source this file
         # what gh said, for a caller that reports the reason: no control characters, at most 400 bytes, cut on a character boundary
-        GH_ERR=$(tr -d '\000-\010\013-\037\177' <"$errf" | tr '\n' ' ' | head -c 400 | iconv -c -f UTF-8 -t UTF-8 2>/dev/null)
-        status=$(grep -oE 'HTTP [0-9]{3}' <<<"$text" | head -1 | cut -d' ' -f2)
+        GH_ERR=$(tr -d '\000-\010\013-\037\177' <"$errf" | tr '\n' ' ')
+        GH_ERR=$(LC_ALL=C; printf '%s' "${GH_ERR:0:400}" | iconv -c -f UTF-8 -t UTF-8 2>/dev/null)
+        status=$(grep -oE 'HTTP [0-9]{3}' <<<"$text" | sed -n 1p | cut -d' ' -f2)
         if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
             GH_KIND=timeout
         elif [[ "$status" =~ ^5[0-9][0-9]$ ]]; then
@@ -107,8 +108,8 @@ $GH_OUT"
             if [ "$GH_KIND" = ratelimit ]; then
                 # gh prints no response headers unless asked to, so usually neither is readable (or the value is not a usable number): wait the cap
                 wait=60
-                ra=$(grep -iE '^retry-after:' <<<"$text" | head -1 | sed -E 's/^[^:]*: *//; s/[[:space:]]*$//')
-                reset=$(grep -iE '^x-ratelimit-reset:' <<<"$text" | head -1 | sed -E 's/^[^:]*: *//; s/[[:space:]]*$//')
+                ra=$(grep -iE '^retry-after:' <<<"$text" | sed -n 1p | sed -E 's/^[^:]*: *//; s/[[:space:]]*$//')
+                reset=$(grep -iE '^x-ratelimit-reset:' <<<"$text" | sed -n 1p | sed -E 's/^[^:]*: *//; s/[[:space:]]*$//')
                 if [ -n "$ra" ]; then
                     if [[ "$ra" =~ ^[0-9]+$ ]]; then wait=$ra; fi
                 elif [[ "$reset" =~ ^[0-9]+$ ]]; then

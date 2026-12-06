@@ -172,7 +172,7 @@ x_add_line() { # EB_LINE is Branch: ... or PR: ...: adds it unless the body has 
     fi
     with_line "$BODY" "$EB_LINE"
 }
-c_line() { tr -d '\r' <<<"$BODY" | grep -qxF -- "$EB_LINE"; }
+c_line() { tr -d '\r' <<<"$BODY" | grep -xF -- "$EB_LINE" >/dev/null; }
 x_approve() { # EB_LINE is the Approved: line: every other Approved: line goes, this one is the last line
     local rest
     rest="$(printf '%s' "$BODY" | awk '{ line = $0; sub(/\r$/, "", line); if (line ~ /^(```|~~~)/) fence = !fence
