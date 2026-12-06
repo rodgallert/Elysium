@@ -8,11 +8,16 @@
 # start of a word, so `$#`, `${#v}` and a quoted " #1" are code. A text that merely looks like a pipe inside a quoted string
 # is a hit too (a `bash -c '...'` string of a suite is real shell); reword such text.
 #
-# Known limits (a form not caught; none is in the tree, and the lint can be extended if one appears):
+# Known limits to date (a form not caught; none of them is in the tree, and this list is not claimed to be complete; extend the
+# lint when a new one appears):
 #   - quotes are tracked per line: a string that spans lines is read as code, and a pipe after a closing quote on a later
 #     line is read normally
-#   - an early-exit command that does not start its pipe segment: `a | xargs grep -q`, `a | sudo grep -q`, `a | time head`,
-#     `a | while read x; do grep -q ...` (only the first word of each segment after the skipped ones is looked at)
+#   - an early-exit command that does not start its pipe segment after the skipped words (assignments, `!`, `{`, `(`,
+#     `command`, `env`, `exec`, `timeout <duration>`): `a | xargs grep -q`, `a | sudo grep -q`, `a | time head`, `a | nice head`,
+#     `a | while read x; do grep -q ...`
+#   - a `|` inside a quoted pattern splits the segment, so a flag after such a pattern is not seen: `grep -E '(a|b)' -q`
+#   - a `;` or `)` inside a quoted pattern ends the flag scan early, so a flag after it is not seen: `grep "a;b" -q`,
+#     `grep 'x)' -q`
 #   - a command run through a variable or `eval`; `sed ...q` and `awk ... exit` (out of scope of #177)
 # Known false positives (reword the text if one is hit):
 #   - a quoted grep pattern that holds a separate word like `-q` or `-m` after a space (`grep "a -q" f` after a pipe)
@@ -47,15 +52,25 @@ function early_exit(seg,    n, w, i, k, word) {
     k = 1
     while (k <= n) {
         word = w[k]
+        # a group opener stuck to the word: `(grep`, `{grep` is not valid, but `((` and `(` are
+        while (length(word) > 1 && substr(word, 1, 1) == "(") word = substr(word, 2)
+        if (word == "timeout") {
+            # timeout [options] <duration> <command>: skip its options and the duration
+            k++
+            while (k <= n && (w[k] ~ /^-/ || w[k] == "")) k++
+            if (k <= n && w[k] ~ /^[0-9.]+[smhd]?$/) k++
+            continue
+        }
         if (word == "" || word == "!" || word == "&" || word == "{" || word == "(" || word == "command" || word == "env" || word == "exec" || word ~ /^[A-Za-z_][A-Za-z0-9_]*=/) k++
         else break
     }
     word = w[k]
+    while (length(word) > 1 && substr(word, 1, 1) == "(") word = substr(word, 2)
     sub(/[;&}]+$/, "", word)
     if (word == "head") return 1
     if (word != "grep" && word != "egrep" && word != "fgrep") return 0
     for (i = k + 1; i <= n; i++) {
-        if (w[i] == "--" || w[i] == "&&" || w[i] == ";") return 0
+        if (w[i] == "--" || w[i] == "&&" || w[i] == ";" || w[i] == "\001\001") return 0
         if (w[i] ~ /^--(quiet|silent|max-count)(=|$)/) return 1
         if (w[i] ~ /^-[A-Za-z]*[qm][A-Za-z0-9]*$/) return 1
         # the command ends at a `;`, a `)` or a `]`: what follows belongs to something else (`... ) -eq 1 ]`)

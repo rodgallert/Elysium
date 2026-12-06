@@ -125,8 +125,8 @@ test_ac2_observability() {
 }
 
 not() { ! "$@"; }
-# tree_verdict <scan exit status> <scan output>: the tree is clean only when the scan ran (0 or 1) and printed no hit
-tree_verdict() { [ "$1" -le 1 ] && [ -z "$2" ]; }
+# tree_verdict <scan exit status> <scan output>: the tree is clean only when the scan exited 0 and printed nothing
+tree_verdict() { [ "$1" -eq 0 ] && [ -z "$2" ]; }
 # tree_run <file>...: lints the files from the repository root and gives the verdict (the tree check calls this)
 tree_run() {
     local out rc
