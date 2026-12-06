@@ -1,0 +1,1 @@
+a | VAR=x OTHER=y grep -q z

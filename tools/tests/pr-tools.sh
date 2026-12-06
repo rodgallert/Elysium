@@ -797,6 +797,7 @@ test_ac3_attribution() {
     put_pr 7
     v 7 comment "$(body_file att "Generated with Tool"$'\n'"$filler")"
     check "#177-AC1.1 an attribution line followed by about 64 KiB is still refused (exit 1, nothing posted)" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(calls)"' -eq 0 ] && grep -qi "attribution" <<<"$1"' _ "$err"
+    check "#177-AC1.10 the refusal after a long body says the same as before" bash -c '[ "$1" = "pr.sh: the body has a tool-attribution line (Generated with, Co-Authored-By): remove it" ]' _ "$err"
     new_world
     put_pr 7
     v 7 comment "$(body_file att "$filler")"

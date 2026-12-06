@@ -79,6 +79,7 @@ check "#177-AC1.1 has_tool finds the last of 12000 tools" has_tool "$big_tools" 
 check "#177-AC1.2 has_tool still fails for a tool that is not listed" lacks "$big_tools" Nothing
 printf -- '---\ntools:\n---\n' >"$big_tools"
 check "#177-AC1.2 has_tool fails for an empty tools list" lacks "$big_tools" Read
+check "#177-AC1.10 a failing check still prints its FAIL: line, named by its id" test "$(check '#177-AC1.10 probe' has_tool .claude/agents/reviewer.md NoSuchTool)" = "FAIL: #177-AC1.10 probe"
 rm -f "$big_tools"
 check "#169-AC1 reviewer: lists Read" has_tool .claude/agents/reviewer.md Read
 check "#169-AC1 reviewer: lists Bash" has_tool .claude/agents/reviewer.md Bash

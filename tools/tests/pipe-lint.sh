@@ -84,6 +84,16 @@ test_ac2_flagged() {
     check "#177-AC2.1 flagged: a negated pipe" flagged flag-negated
     check "#177-AC2.1 flagged: a workflow run step" flagged flag-workflow
     check "#177-AC2.1 flagged: a pipe inside a bash -c string of a suite" flagged flag-bash-c
+    check "#177-AC2.1 flagged: a hit followed by a quoted ' #' (not a comment)" flagged flag-quoted-hash-after
+    check "#177-AC2.1 flagged: a quoted ' #' before the pipe (not a comment)" flagged flag-quoted-hash-before
+    check "#177-AC2.1 flagged: an environment prefix (LC_ALL=C grep -q)" flagged flag-env-prefix
+    check "#177-AC2.1 flagged: several VAR=value prefixes" flagged flag-env-prefix-var
+    check "#177-AC2.1 flagged: a flag after the pattern (grep x -q)" flagged flag-after-pattern
+    check "#177-AC2.1 flagged: |& as the pipe" flagged flag-pipe-amp
+    check "#177-AC2.1 flagged: command grep" flagged flag-command
+    check "#177-AC2.1 flagged: egrep" flagged flag-egrep
+    check "#177-AC2.1 flagged: fgrep" flagged flag-fgrep
+    check "#177-AC2.1 flagged: the grouping form | { grep -q x; }" flagged flag-group
 }
 
 test_ac2_passing() {
@@ -95,6 +105,10 @@ test_ac2_passing() {
     check "#177-AC2.1 passes: the forms inside a comment (also a comment ending in a pipe)" passes pass-comment
     check "#177-AC2.1 passes: || and \\| are no pipe, and head inside a pattern is no command" passes pass-or
     check "#177-AC2.1 passes: other grep flags" passes pass-other-flags
+    check "#177-AC2.1 passes: a real trailing comment, \$# and \${#v}" passes pass-trailing-comment
+    check "#177-AC2.1 passes: case a|head) is no pipe" passes pass-case-head
+    check "#177-AC2.1 passes: the line after a YAML run: | is not a pipe continuation" passes pass-yaml-run
+    check "#177-AC2.1 passes: an environment prefix with no pipe" passes pass-env-prefix-no-pipe
 }
 
 test_ac2_boundaries() {
@@ -107,28 +121,49 @@ test_ac2_observability() {
     check "#177-AC2.10 a hit prints file:line and the offending text" test "$(bash "$here/pipe-lint.sh" --scan "$fx/one-hit.fixture")" = "$fx/one-hit.fixture:2: $(sed -n 2p "$fx/one-hit.fixture")"
 }
 
+not() { ! "$@"; }
+# tree_verdict <scan exit status> <scan output>: the tree is clean only when the scan ran (0 or 1) and printed no hit
+tree_verdict() { [ "$1" -le 1 ] && [ -z "$2" ]; }
+# the lint's own exit status and its ok line
+scan_rc() { bash "$here/pipe-lint.sh" --scan "$@" >/dev/null 2>&1; echo $?; }
+ok_lines() { env -u CI -u GITHUB_ACTIONS TEST_FILTER='#177-AC2.2 an empty file passes' bash "$here/pipe-lint.sh" 2>&1 | grep -c '^pipe-lint: ok'; }
+
+test_ac2_clean_and_closed() {
+    check "#177-AC2.10 a clean run prints exactly one ok line" test "$(ok_lines)" = 1
+    check "#177-AC2.10 a run with hits prints no ok line" test "$(bash "$here/pipe-lint.sh" --scan "$fx/one-hit.fixture" | grep -c '^pipe-lint: ok')" = 0
+    check "#177-AC2 a file the lint cannot read is exit 2, never a pass" test "$(scan_rc "$fx/no-such-file.fixture")" = 2
+    check "#177-AC2 a missing file after a clean one still fails closed" test "$(scan_rc "$fx/empty.fixture" "$fx/no-such-file.fixture")" = 2
+    check "#177-AC2 the tree check fails when the scan itself fails (exit above 1)" not tree_verdict 2 ""
+    check "#177-AC2 the tree check fails on a hit (exit 1 and its text)" not tree_verdict 1 "tools/x.sh:1: a | head -1"
+    check "#177-AC2 the tree check passes on exit 0 and no text" tree_verdict 0 ""
+}
+
 test_ac2_tree() {
-    # the tracked shell under tools/ (.sh files and extensionless scripts that start with a shell shebang) and the workflows
+    # the tracked shell under tools/ (.sh files and extensionless scripts that start with a shell shebang), Prince/*.sh, the
+    # workflows and the composite actions under .github/actions/
     local files=() f first
     while IFS= read -r f; do
         case "$f" in
-            .github/workflows/*.yml) files+=("$f") ;;
+            .github/workflows/*.yml | .github/actions/*.yml | .github/actions/*/*.yml | .github/actions/*/*/*.yml) files+=("$f") ;;
             *.sh) files+=("$f") ;;
             *.*) ;;
+            Prince/*) ;;
             *)
                 first="$(sed -n 1p "$root/$f")"
                 case "$first" in '#!'*sh*) files+=("$f") ;; esac
                 ;;
         esac
-    done < <(git -C "$root" ls-files tools '.github/workflows')
+    done < <(git -C "$root" ls-files tools Prince '.github/workflows' '.github/actions')
     check "#177-AC2 the lint finds files to scan (tools and the workflows)" test "${#files[@]}" -gt 20
-    local out
+    check "#177-AC1 the scan covers Prince/*.sh and the composite action" bash -c 'printf "%s\n" "$@" | grep -x "Prince/env-check.sh" >/dev/null && printf "%s\n" "$@" | grep -x ".github/actions/release-image/action.yml" >/dev/null' _ "${files[@]}"
+    local out rc
     out="$(cd "$root" && scan "${files[@]}")"
+    rc=$?
     [ -z "$out" ] || printf '%s\n' "$out"
-    check "#177-AC1 no tracked shell or workflow step ends a pipe with grep -q, grep -m or head (hits are listed above)" test -z "$out"
+    check "#177-AC1 no tracked shell or workflow step ends a pipe with grep -q, grep -m or head, and the scan itself ran (hits are listed above)" tree_verdict "$rc" "$out"
 }
 
-for fn in test_ac2_flagged test_ac2_passing test_ac2_boundaries test_ac2_observability test_ac2_tree; do
+for fn in test_ac2_clean_and_closed test_ac2_flagged test_ac2_passing test_ac2_boundaries test_ac2_observability test_ac2_tree; do
     echo "== $fn"
     filter_run "$fn"
 done

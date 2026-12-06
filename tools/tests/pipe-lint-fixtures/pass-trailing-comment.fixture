@@ -1,0 +1,3 @@
+a | grep x >/dev/null # then | head -1
+echo "$#" "${#v}" # grep -q x
+x=1 # a | grep -q x
