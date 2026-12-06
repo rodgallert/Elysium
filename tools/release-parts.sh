@@ -36,7 +36,7 @@ read_version() { # <file> [<commit>]
     fi
     case "$1" in
         *.props | *.csproj | *.targets)
-            grep -oP '<VersionPrefix>\s*\K[^<\s]+' <<<"$content" | head -1 || true ;;
+            grep -oP '<VersionPrefix>\s*\K[^<\s]+' <<<"$content" | sed -n 1p || true ;;
         *package.json)
             jq -r '.version // empty' <<<"$content" 2>/dev/null || true ;;
         *)

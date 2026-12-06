@@ -327,7 +327,7 @@ case "$cmd" in
     done)
         clean_text "$text"
         sha="$(g rev-parse --short HEAD 2>/dev/null)" || refuse "no commit yet: nothing to record a SHA for"
-        subject="$(g log -1 --format=%s HEAD 2>/dev/null | head -1)"
+        subject="$(g log -1 --format=%s HEAD 2>/dev/null | sed -n 1p)"
         subject="$(text_clean "$subject")"
         stamp="$(now)"
         if [ -n "$(g status --porcelain --untracked-files=normal 2>/dev/null)" ]; then

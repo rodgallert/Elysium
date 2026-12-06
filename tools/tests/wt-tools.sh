@@ -117,7 +117,7 @@ $err"; }
 silent_on() { ! grep -qF -- "$1" <<<"$out
 $err"; }
 eq() { [ "$1" = "$2" ]; }
-registered() { g worktree list --porcelain | grep -qxF "worktree $1"; }
+registered() { g worktree list --porcelain | grep -xF "worktree $1" >/dev/null; }
 unregistered() { ! registered "$1"; }
 nwt() { g worktree list --porcelain | grep -c '^worktree '; }
 exists_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
@@ -771,7 +771,7 @@ test_ac2_6_partial() {
     rm -rf "$work/stale$n"
     WT_GIT_FAIL=remove-after-delete w rm feat/a
     check "#72-AC2.6 a failure while deleting exits 1" rc_is 1
-    check "#72-AC2.6 never a registered entry with a missing directory" bash -c '! { "'"$real_git"'" -C "'"$repo"'" worktree list --porcelain | grep -qxF "worktree '"$wt"'"; } || [ -d "'"$wt"'" ]'
+    check "#72-AC2.6 never a registered entry with a missing directory" bash -c '! { "'"$real_git"'" -C "'"$repo"'" worktree list --porcelain | grep -xF "worktree '"$wt"'" >/dev/null; } || [ -d "'"$wt"'" ]'
     check "#72-AC2.6 the entry it removed is gone from git" unregistered "$wt"
     check "#72-AC2.6 another worktree's stale entry is not pruned (only what it removed)" registered "$work/stale$n"
     check "#72-AC2.6 the failure is reported" says "failed"
@@ -1108,8 +1108,8 @@ test_ac4_docs() {
     check "#72-AC4 ticket-flow tells to remove it with tools/wt.sh rm" grep -qF "tools/wt.sh rm" "$ticket_flow"
     # review checkouts moved to `wt.sh review` (#129): still outside the repository, never under .claude/worktrees
     check "#72-AC4 pr-review does not put a review checkout under .claude/worktrees" bash -c '! grep -qF "tools/wt.sh add" "'"$pr_review"'"'
-    check "#72-AC4 workflow.md's review rule does not send the reviewer to tools/wt.sh add" bash -c '! grep -F "The review breaks a rule on purpose" "'"$wf"'" | grep -qF "tools/wt.sh add"'
-    check "#72-AC4 workflow.md lists detached HEAD among rm's refusals" bash -c 'grep -F "tools/wt.sh rm" "'"$wf"'" | grep -qF "detached HEAD"'
+    check "#72-AC4 workflow.md's review rule does not send the reviewer to tools/wt.sh add" bash -c '! grep -F "The review breaks a rule on purpose" "'"$wf"'" | grep -F "tools/wt.sh add" >/dev/null'
+    check "#72-AC4 workflow.md lists detached HEAD among rm's refusals" bash -c 'grep -F "tools/wt.sh rm" "'"$wf"'" | grep -F "detached HEAD" >/dev/null'
     check "#72-AC4 workflow.md names tools/wt.sh add" grep -qF "tools/wt.sh add" "$wf"
     check "#72-AC4 workflow.md names tools/wt.sh rm" grep -qF "tools/wt.sh rm" "$wf"
     check "#72-AC4 workflow.md lists tools/tests/wt-tools.sh" grep -qF "tools/tests/wt-tools.sh" "$wf"
@@ -1158,7 +1158,7 @@ mode_of() { find "$1" -maxdepth 0 -printf '%m' 2>/dev/null; }
 detached_at() { [ "$("$real_git" -C "$1" rev-parse HEAD)" = "$2" ] && ! "$real_git" -C "$1" symbolic-ref -q HEAD >/dev/null; }
 no_checkouts() { ! ls "$RW"/elysium-review-* >/dev/null 2>&1; }
 no_review_locks() { [ ! -e "$RW/review.lock" ] && ! ls "$repo"/.git/wt-sh.review-*.lock >/dev/null 2>&1; }
-git_lists() { g worktree list --porcelain | grep -qxF "worktree $1"; }
+git_lists() { g worktree list --porcelain | grep -xF "worktree $1" >/dev/null; }
 
 test_129_ac1_add() {
     new_repo
@@ -1560,7 +1560,7 @@ test_129_labels() {
     ds="$dn-security"
     w review add 7 "$sha" --as code
     check "#129-AC1 add --as code: the path is elysium-review-<pr>-<sha7>-code, detached at the commit" bash -c '[ '"$rc"' -eq 0 ] && [ "$(head -1 <<<"$1")" = "'"$dc"'" ]' _ "$out"
-    check "#129-AC1 ... detached at the commit, with its own marker" bash -c '"'"$real_git"'" -C "'"$dc"'" rev-parse HEAD | grep -qx "'"$sha"'" && [ -s "'"$(marker_of "$dc")"'" ]'
+    check "#129-AC1 ... detached at the commit, with its own marker" bash -c '"'"$real_git"'" -C "'"$dc"'" rev-parse HEAD | grep -x "'"$sha"'" >/dev/null && [ -s "'"$(marker_of "$dc")"'" ]'
     w review add 7 "$sha" --as security
     check "#129-AC1.2 the same PR and SHA with another label is a separate checkout" bash -c '[ '"$rc"' -eq 0 ] && [ -d "'"$dc"'" ] && [ -d "'"$ds"'" ]'
     w review add 7 "$sha"

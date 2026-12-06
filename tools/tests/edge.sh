@@ -29,8 +29,8 @@ pass=0
 failed=0
 skipped=0
 
-ECHO_IMAGE="$(sed -n 's/^ *image: \(nginx:[^ ]*\).*/\1/p' "$edge_src/docker-compose.yml" | head -1)"
-ALPINE_IMAGE="$(sed -n 's/^ *image: \(alpine:[^ ]*\).*/\1/p' "$root/Prince/docker-compose.yml" | head -1)"
+ECHO_IMAGE="$(sed -n 's/^ *image: \(nginx:[^ ]*\).*/\1/p' "$edge_src/docker-compose.yml" | sed -n 1p)"
+ALPINE_IMAGE="$(sed -n 's/^ *image: \(alpine:[^ ]*\).*/\1/p' "$root/Prince/docker-compose.yml" | sed -n 1p)"
 export ECHO_IMAGE
 
 edge_dir="$work/edge" # a copy of Edge/ with a .env of markers next to it (#75-AC1.10)
@@ -130,14 +130,14 @@ raw() {
         timeout 15 cat <&3
     ) 2>/dev/null
 }
-raw_status() { raw "$@" | head -1 | awk '{print $2}'; }
+raw_status() { raw "$@" | sed -n 1p | awk '{print $2}'; }
 header() { # name: the first value of a response header from $hdrs
-    sed -n "s/^$1: *//Ip" <<<"$hdrs" | head -1
+    sed -n "s/^$1: *//Ip" <<<"$hdrs" | sed -n 1p
 }
 header_count() { grep -ci "^$1:" <<<"$hdrs"; }
 # what the echo stub saw
 echo_req() { sed -n 's/^backend=[a-z]* request=\(.*\) host=.*/\1/p' <<<"$body"; }
-echo_field() { sed -n "s/^.* $1=\([^ ]*\).*/\1/p" <<<"$body" | head -1; }
+echo_field() { sed -n "s/^.* $1=\([^ ]*\).*/\1/p" <<<"$body" | sed -n 1p; }
 echo_backend() { sed -n 's/^backend=\([a-z]*\) .*/\1/p' <<<"$body"; }
 
 # poll_status <host> <path> <status> <seconds>: 0 when the status shows up within the time; sets $elapsed_ms
@@ -236,7 +236,7 @@ check "#75-AC3.4" "timeouts as specified" bash -c 'for d in "proxy_connect_timeo
 check "#126-AC3" "the shipped include still has the #75 values, and nothing else (five directives)" bash -c '[ "$(grep -cvE "^ *(#|$)" "$1")" -eq 5 ]' _ "$edge_src/timeouts.conf"
 check "#126-AC3" "nginx.conf sets none of the five timeouts itself, and includes the file" bash -c '! grep -qE "^ *(proxy_connect_timeout|proxy_send_timeout|proxy_read_timeout|client_header_timeout|client_body_timeout) " "$1" && grep -qE "^ *include /etc/nginx/edge-timeouts\.conf;" "$1"' _ "$conf"
 check "#126-AC3" "the compose file mounts the shipped include" bash -c 'grep -qE "^ *- \./timeouts\.conf:/etc/nginx/edge-timeouts\.conf:ro" "$1"' _ "$edge_src/docker-compose.yml"
-check "#126-AC3.3" "the shipped config never loads the test override (nothing outside tools/tests names it)" bash -c '! grep -rIl "timeouts-short" "$1/Edge" "$1/Prince" "$1/docker-compose.prod.yml" 2>/dev/null | grep -q .' _ "$root"
+check "#126-AC3.3" "the shipped config never loads the test override (nothing outside tools/tests names it)" bash -c '! grep -rIl "timeouts-short" "$1/Edge" "$1/Prince" "$1/docker-compose.prod.yml" 2>/dev/null | grep . >/dev/null' _ "$root"
 check "#126-AC3.3" "the override is shorter than the shipped values (3 s read, 1 s connect)" bash -c 'grep -qE "^ *proxy_read_timeout 3s;" "$1" && grep -qE "^ *proxy_connect_timeout 1s;" "$1"' _ "$fixture/timeouts-short.conf"
 check "#75-AC3.2" "buffers and body limit as specified" bash -c 'grep -q "^ *large_client_header_buffers 4 8k;" "$1" && grep -q "^ *client_max_body_size 10m;" "$1"' _ "$conf"
 check "#75-AC3.10" "server_tokens off" grep -q '^ *server_tokens off;' "$conf"
@@ -252,7 +252,7 @@ eq "#75-AC6" "elysium-edge is external, with the fixed name" '{"name":"elysium-e
 eq "#75-AC6" "reverse-proxy publishes no port" "null" "$(jq -c '.services["reverse-proxy"].ports' <<<"$pj")"
 eq "#75-AC6" "postgres publishes no port" "null" "$(jq -c '.services.postgres.ports' <<<"$pj")"
 eq "#75-AC6" "only services that need the edge are on it" '["reverse-proxy"]' "$(jq -c '[.services | to_entries[] | select(.value.networks // {} | has("elysium-edge")) | .key]' <<<"$pj")"
-check "#75-AC6" "no REVERSE_PROXY_PORT setting left in the example env, the compose file or env-check (comments may mention it)" bash -c '! cat "$1/Prince/.env.example" "$1/Prince/docker-compose.yml" "$1/Prince/env-check.sh" | grep -v "^ *#" | grep -q REVERSE_PROXY_PORT' _ "$root"
+check "#75-AC6" "no REVERSE_PROXY_PORT setting left in the example env, the compose file or env-check (comments may mention it)" bash -c '! cat "$1/Prince/.env.example" "$1/Prince/docker-compose.yml" "$1/Prince/env-check.sh" | grep -v "^ *#" | grep REVERSE_PROXY_PORT >/dev/null' _ "$root"
 # #75-AC6.9 environment differences: an .env that still sets the removed key is ignored, no error
 printf '%s\n' POSTGRES_USER=u POSTGRES_PASSWORD=p POSTGRES_DB=d REVERSE_PROXY_PORT=8080 JOBS_ADMIN_EMAIL=a@b.c 'JOBS_ADMIN_PASSWORD=ChangeMe123!' \
     FILE_STORAGE_ROOT_USER=prince-admin 'FILE_STORAGE_ROOT_PASSWORD=ChangeMe123!' FILE_STORAGE_BUCKET=product-files >"$work/old.env"
@@ -316,18 +316,18 @@ eq "#75-AC1" "read-only root file system" "true" "$(docker inspect -f '{{.HostCo
 check "#75-AC1" "a write to the root file system fails" bash -c '! docker exec elysium-edge-edge-1 touch /etc/nginx/x 2>/dev/null'
 check "#75-AC1" "/tmp and the cache path are tmpfs" bash -c 'docker exec elysium-edge-edge-1 sh -c "grep -q \" /tmp tmpfs \" /proc/mounts && grep -q \" /var/cache/nginx tmpfs \" /proc/mounts"'
 eq "#75-AC1" "all capabilities dropped" '["ALL"]' "$(docker inspect -f '{{json .HostConfig.CapDrop}}' elysium-edge-edge-1)"
-check "#75-AC1" "no-new-privileges" bash -c 'docker inspect -f "{{json .HostConfig.SecurityOpt}}" elysium-edge-edge-1 | grep -q "no-new-privileges:true"'
+check "#75-AC1" "no-new-privileges" bash -c 'docker inspect -f "{{json .HostConfig.SecurityOpt}}" elysium-edge-edge-1 | grep "no-new-privileges:true" >/dev/null'
 sleep 3 # idle: let nginx settle before the memory reading
 mem="$(docker stats --no-stream --format '{{.MemUsage}}' elysium-edge-edge-1 | awk '{v=$1; u=v; gsub(/[0-9.]/, "", u); sub(/[A-Za-z]+/, "", v); if (u=="KiB") v=v/1024; else if (u=="GiB") v=v*1024; else if (u=="B") v=v/1048576; printf "%.1f", v}')"
 echo "note: idle memory ${mem} MiB"
 check "#75-AC1" "memory at idle is at most 32 MiB (${mem} MiB)" awk -v m="$mem" 'BEGIN { exit !(m + 0 <= 32 && m + 0 > 0) }'
 eq "#75-AC1.4" "the container's healthcheck interval and timeout" "5s 3s" "$(docker inspect -f '{{.Config.Healthcheck.Interval}} {{.Config.Healthcheck.Timeout}}' elysium-edge-edge-1)"
 check "#75-AC1.8" "the container is on no network but elysium-edge" bash -c '[ "$(docker inspect -f "{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}" elysium-edge-edge-1)" = "elysium-edge " ]'
-check "#75-AC1.8" "no Docker socket in the container's mounts" bash -c '! docker inspect -f "{{range .Mounts}}{{.Source}} {{end}}" elysium-edge-edge-1 | grep -q docker.sock'
+check "#75-AC1.8" "no Docker socket in the container's mounts" bash -c '! docker inspect -f "{{range .Mounts}}{{.Source}} {{end}}" elysium-edge-edge-1 | grep docker.sock >/dev/null'
 # #75-AC1.10 observability: no value of the .env in the healthcheck output, the logs or the config
-check "#75-AC1.10" "no .env value in the docker logs" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep -q "$1"' _ "$env_marker"
-check "#75-AC1.10" "no .env value in the healthcheck log" bash -c '! docker inspect -f "{{json .State.Health.Log}}" elysium-edge-edge-1 | grep -q "$1"' _ "$env_marker"
-check "#75-AC1.10" "no .env value in the container's environment" bash -c '! docker inspect -f "{{json .Config.Env}}" elysium-edge-edge-1 | grep -q "$1"' _ "$env_marker"
+check "#75-AC1.10" "no .env value in the docker logs" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep "$1" >/dev/null' _ "$env_marker"
+check "#75-AC1.10" "no .env value in the healthcheck log" bash -c '! docker inspect -f "{{json .State.Health.Log}}" elysium-edge-edge-1 | grep "$1" >/dev/null' _ "$env_marker"
+check "#75-AC1.10" "no .env value in the container's environment" bash -c '! docker inspect -f "{{json .Config.Env}}" elysium-edge-edge-1 | grep "$1" >/dev/null' _ "$env_marker"
 
 # #75-AC1.3 state and lifecycle: with no stack the edge answers (502 for a known host, 421 for an unknown one) and stays up
 start_id="$(edge_id)" started_at="$(edge_started)"
@@ -353,7 +353,7 @@ check "#75-AC2" "ss shows 127.0.0.1:80" grep -qx '127.0.0.1:80' <<<"$listeners"
 check "#75-AC2" "ss shows [::1]:80" grep -qx '\[::1\]:80' <<<"$listeners"
 check "#75-AC2" "no 0.0.0.0, * or [::] listener on port 80" bash -c '! grep -Eq "^(0\.0\.0\.0|\*|\[::\]):80$" <<<"$1"' _ "$listeners"
 # #75-AC2.8 permissions: the machine's LAN address is refused on port 80
-lan="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+lan="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | sed -n 1p)"
 if [ -n "$lan" ] && [ "$lan" != 127.0.0.1 ]; then
     curl -s -o /dev/null --max-time 5 -H 'Host: prince.localhost' "http://$lan:80/"
     eq "#75-AC2.8" "a request to the LAN address $lan:80 is refused (curl exit 7)" "7" "$?"
@@ -363,10 +363,10 @@ fi
 # #75-AC2.9 environment differences: IPv4, IPv6 and --resolve are tested separately
 v4="$(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve prince.localhost:80:127.0.0.1 http://prince.localhost/ 2>/dev/null)"
 eq "#75-AC2.9" "IPv4: --resolve prince.localhost to 127.0.0.1" "200" "$v4"
-if ip -6 addr show dev lo 2>/dev/null | grep -q ' ::1/'; then
+if ip -6 addr show dev lo 2>/dev/null | grep ' ::1/' >/dev/null; then
     v6="$(curl -6 -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve 'prince.localhost:80:[::1]' http://prince.localhost/ 2>/dev/null)"
     if [ "$v6" = 200 ]; then ok; else
-        bad "#75-AC2.9" "IPv6: --resolve prince.localhost to [::1] answered ${v6:-nothing}" "docker info: $(docker info 2>/dev/null | grep -i ip6tables | head -2 | tr '\n' ' ') (publishing [::1] needs Docker's ip6tables or the userland proxy)"
+        bad "#75-AC2.9" "IPv6: --resolve prince.localhost to [::1] answered ${v6:-nothing}" "docker info: $(docker info 2>/dev/null | grep -i ip6tables | sed -n 1,2p | tr '\n' ' ') (publishing [::1] needs Docker's ip6tables or the userland proxy)"
     fi
     v6="$(curl -6 -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve 'prince.dev.localhost:80:[::1]' http://prince.dev.localhost/ 2>/dev/null)"
     eq "#75-AC2.9" "IPv6: prince.dev.localhost on [::1]" "200" "$v6"
@@ -377,7 +377,7 @@ fi
 if getent ahosts prince.localhost >/dev/null 2>&1 && getent ahosts prince.dev.localhost >/dev/null 2>&1; then
     eq "#75-AC2.9" "curl -4 http://prince.localhost/" "200" "$(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 10 http://prince.localhost/ 2>/dev/null)"
     eq "#75-AC2.9" "curl -4 http://prince.dev.localhost/" "200" "$(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 10 http://prince.dev.localhost/ 2>/dev/null)"
-    if ip -6 addr show dev lo 2>/dev/null | grep -q ' ::1/'; then
+    if ip -6 addr show dev lo 2>/dev/null | grep ' ::1/' >/dev/null; then
         eq "#75-AC2.9" "curl -6 http://prince.localhost/" "200" "$(curl -6 -s -o /dev/null -w '%{http_code}' --max-time 10 http://prince.localhost/ 2>/dev/null)"
     fi
 else
@@ -526,7 +526,7 @@ cap_scenario() { # held-host other-host: holds 4 uploads on the first (2 with Co
     eq "#75-AC3.2" "$held: a request with Content-Length: 0 is not counted" "200" "$status"
     get evil.example /cap-evil --data-binary 'x'
     eq "#75-AC3.2" "an unknown host with a body gets 421, not 503" "421" "$status"
-    check "#75-AC3.2" "no query string reaches the edge's output" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep -q "$1"' _ "$cap_marker"
+    check "#75-AC3.2" "no query string reaches the edge's output" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep "$1" >/dev/null' _ "$cap_marker"
     for pid in "${pids[@]}"; do wait "$pid"; done
     eq "#75-AC3.2" "$held: the 4 slow uploads all finished with 200" "200 x4 " "$(cat "$work"/cap?.code | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')"
     get "$held" /cap-after --data-binary @"$work/slow" -H 'Content-Type: application/octet-stream'
@@ -632,13 +632,13 @@ get prince.localhost "/x?token=$marker&a=b" -H "Authorization: Bearer $marker" -
 eq "#75-AC5.1" "the marker request reached the upstream (the headers pass, only the log is clean)" "200" "$status"
 new="$(logs_since "$mark")"
 eq "#75-AC5.1" "one log line for the request" "1" "$(wc -l <<<"$new")"
-check "#75-AC5.1" "no query string, Authorization, Cookie or body in the edge's output (stdout and stderr)" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep -q "$1"' _ "$marker"
+check "#75-AC5.1" "no query string, Authorization, Cookie or body in the edge's output (stdout and stderr)" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep "$1" >/dev/null' _ "$marker"
 # the same on a failing request: the error log must not quote the request either
 sdc stop prod >/dev/null 2>&1
 sleep 11
 get prince.localhost "/x?token=$marker" -H "Authorization: Bearer $marker" -H "Cookie: s=$marker"
 eq "#75-AC5.3" "a request to a stopped stack answers 502" "502" "$status"
-check "#75-AC5.1" "no marker in the output after a 502" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep -q "$1"' _ "$marker"
+check "#75-AC5.1" "no marker in the output after a 502" bash -c '! docker logs elysium-edge-edge-1 2>&1 | grep "$1" >/dev/null' _ "$marker"
 last="$(docker logs elysium-edge-edge-1 2>/dev/null | tail -1)"
 eq "#75-AC5.3" "the 502 line has status 502 and a - or an address as upstream" "502" "$(jq -r .status <<<"$last")"
 check "#75-AC5.3" "the 502 upstream is - or the failed address" bash -c '[[ "$1" == "-" || "$1" =~ ^[0-9.:]+$ ]]' _ "$(jq -r .upstream <<<"$last")"
@@ -792,13 +792,13 @@ sleep 11 # the resolver's cached address of the stopped stub expires
 # client_header_timeout 10 s: a request whose headers never finish is closed (408) after about 10 s
 (
     start="$(now_ms)"
-    out="$( ( exec 3<>/dev/tcp/127.0.0.1/80; printf 'GET / HTTP/1.1\r\nHost: prince.localhost\r\n' >&3; timeout 20 cat <&3 ) 2>/dev/null | head -1)"
+    out="$( ( exec 3<>/dev/tcp/127.0.0.1/80; printf 'GET / HTTP/1.1\r\nHost: prince.localhost\r\n' >&3; timeout 20 cat <&3 ) 2>/dev/null | sed -n 1p)"
     echo "$(awk '{print ($2 == "" ? "closed" : $2)}' <<<"$out") $(($(now_ms) - start))" >"$work/t-header"
 ) &
 # client_body_timeout 10 s: a body that never arrives
 (
     start="$(now_ms)"
-    out="$( ( exec 3<>/dev/tcp/127.0.0.1/80; printf 'POST /x HTTP/1.1\r\nHost: prince.localhost\r\nContent-Length: 100\r\n\r\nab' >&3; timeout 20 cat <&3 ) 2>/dev/null | head -1)"
+    out="$( ( exec 3<>/dev/tcp/127.0.0.1/80; printf 'POST /x HTTP/1.1\r\nHost: prince.localhost\r\nContent-Length: 100\r\n\r\nab' >&3; timeout 20 cat <&3 ) 2>/dev/null | sed -n 1p)"
     echo "$(awk '{print ($2 == "" ? "closed" : $2)}' <<<"$out") $(($(now_ms) - start))" >"$work/t-body"
 ) &
 wait
@@ -825,7 +825,7 @@ edc down --timeout 2 >/dev/null 2>&1 && ok || bad "#75-AC1.7" "the second down d
 check "#75-AC2.3" "after down nothing listens on port 80" bash -c '[ -z "$(ss -ltn "sport = :80" | tail -n +2)" ]'
 edc up -d --wait >/dev/null 2>&1
 listeners="$(ss -ltn 'sport = :80' | awk 'NR > 1 {print $4}' | sort -u | tr '\n' ' ')"
-if ip -6 addr show dev lo 2>/dev/null | grep -q ' ::1/'; then
+if ip -6 addr show dev lo 2>/dev/null | grep ' ::1/' >/dev/null; then
     eq "#75-AC2.3" "after up both listeners are back" "127.0.0.1:80 [::1]:80 " "$listeners"
 else
     eq "#75-AC2.3" "after up the IPv4 listener is back" "127.0.0.1:80 " "$listeners"
@@ -865,7 +865,7 @@ if [ "${EDGE_SMOKE:-0}" = 1 ]; then
     direct() { # path: status, Location and a body hash as the stack's own proxy answers them (nothing in front)
         local o
         o="$(docker exec "$pcid" wget -q -S -O - --header 'Host: prince.localhost' "http://127.0.0.1$1" 2>"$work/derr" | sha256sum | cut -c1-16)"
-        printf '%s %s %s' "$(sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$work/derr" | head -1)" "$(sed -n 's/^ *Location: *//Ip' "$work/derr" | tr -d '\r' | head -1)" "$o"
+        printf '%s %s %s' "$(sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$work/derr" | sed -n 1p)" "$(sed -n 's/^ *Location: *//Ip' "$work/derr" | tr -d '\r' | sed -n 1p)" "$o"
     }
     via_edge() { # path
         get prince.localhost "$1"

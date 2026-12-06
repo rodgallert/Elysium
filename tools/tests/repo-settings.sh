@@ -533,12 +533,23 @@ t_ac3_ref_label() { # round 2: with a ref the lines name it
 
 # ---- #82-AC4: docs --------------------------------------------------------------------------------------------------
 
+# section_mentions <file> <start regex> <end regex> <text>: the lines from the start to the end line hold the text (fixed string)
+section_mentions() { sed -n "/$2/,/$3/p" "$1" | grep -F -- "$4" >/dev/null; }
+
 t_ac4_docs() { # the paragraph exists and states the values the script asserts (the read-through checks the rest)
     local doc="$tools/../Docs/workflow.md"
     for s in all_external_contributors "tools/check-repo-settings.sh" "CODEOWNERS" "dismiss_stale_reviews_on_push" "15368" "Dependabot alerts" "security updates"; do
         grep -qF -- "$s" "$doc" && ok "#82-AC4 workflow.md mentions $s" || { out="$s"; bad "#82-AC4 workflow.md lacks: $s"; }
     done
-    sed -n '/^### Releasing/,/^### Checks on/p' "$doc" | grep -qF "tools/check-repo-settings.sh" && ok "#82-AC4 the release steps run the settings check" || { out=""; bad "#82-AC4 the release steps lack the settings check"; }
+    section_mentions "$doc" '^### Releasing' '^### Checks on' "tools/check-repo-settings.sh" && ok "#82-AC4 the release steps run the settings check" || { out=""; bad "#82-AC4 the release steps lack the settings check"; }
+    # #177-AC1.1: the match is followed by more than 64 KiB (past the pipe buffer): the old `sed | grep -qF` form failed on the
+    # SIGPIPE of the sed that was still writing; the check must pass whatever follows the match
+    local big="$work/big-workflow.md"
+    { printf '### Releasing\ntools/check-repo-settings.sh\n'; awk 'BEGIN { for (i = 0; i < 4000; i++) print "filler line " i " of the releasing section, long enough to pass the pipe buffer" }'; printf '### Checks on\n'; } >"$big"
+    section_mentions "$big" '^### Releasing' '^### Checks on' "tools/check-repo-settings.sh" && ok "#177-AC1.1 #82-AC4 check: a match followed by more than 64 KiB still passes" || { out=""; bad "#177-AC1.1 #82-AC4 check fails when more than 64 KiB follows the match"; }
+    section_mentions "$big" '^### Releasing' '^### Checks on' "no such text" && { out=""; bad "#177-AC1.2 #82-AC4 check: no match must fail"; } || ok "#177-AC1.2 #82-AC4 check: no match still fails"
+    : >"$work/empty.md"
+    section_mentions "$work/empty.md" '^### Releasing' '^### Checks on' "x" && { out=""; bad "#177-AC1.2 #82-AC4 check: an empty section must fail"; } || ok "#177-AC1.2 #82-AC4 check: an empty section still fails"
     [ -f "$tools/../.github/CODEOWNERS" ] && ok "#82-AC3 .github/CODEOWNERS exists" || { out=""; bad "#82-AC3 .github/CODEOWNERS is missing"; }
 }
 

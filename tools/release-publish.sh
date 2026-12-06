@@ -43,7 +43,7 @@ changelog="$(jq -r .changelog <<<"$info")"
 declare -A digests
 while IFS= read -r image; do
     line="$(docker compose -f docker-compose.prod.yml config --no-interpolate --format json |
-        jq -r --arg r "$registry/$owner/$image:$version@" '.services // {} | .[].image // empty | select(startswith($r))' | head -1)"
+        jq -r --arg r "$registry/$owner/$image:$version@" '.services // {} | .[].image // empty | select(startswith($r))' | sed -n 1p)"
     [ -n "$line" ] || fail "docker-compose.prod.yml doesn't pin $image at $version"
     digests[$image]="${line##*@}"
 done < <(jq -r '.images[].image' <<<"$info")

@@ -31,7 +31,7 @@ valid_tools=" Read Grep Glob Bash Edit Write NotebookEdit WebFetch WebSearch Age
 front() { awk -v k="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$1"; }
 # tools_of <file>: the tools, one per line
 tools_of() { front "$1" tools | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$'; }
-has_tool() { tools_of "$1" | grep -qx "$2"; }
+has_tool() { tools_of "$1" | grep -x "$2" >/dev/null; }
 
 # #169-AC1.2: exactly five files, the five names, all tracked
 if filter_gate "#169-AC1.2 exactly five tracked files under .claude/agents"; then
@@ -70,10 +70,21 @@ for t in Edit NotebookEdit; do check "#169-AC1.8 bookkeeper: no $t" lacks .claud
 for t in Read Grep Glob Bash Edit Write; do
     check "#169-AC1 engineer: lists $t" has_tool .claude/agents/engineer.md "$t"
 done
+# #177-AC1.1: the match comes first and more than 64 KiB of tools follow (past the pipe buffer): the old `| grep -qx` helper
+# failed on the SIGPIPE of the producer; #177-AC1.2: no match still fails, and the first of several matches is the one found
+big_tools="$(mktemp)"
+{ printf -- '---\ntools: Read'; awk 'BEGIN { for (i = 0; i < 12000; i++) printf ", Tool%05d", i }'; printf '\n---\n'; } >"$big_tools"
+check "#177-AC1.1 has_tool finds the first of 12000 tools" has_tool "$big_tools" Read
+check "#177-AC1.1 has_tool finds the last of 12000 tools" has_tool "$big_tools" Tool11999
+check "#177-AC1.2 has_tool still fails for a tool that is not listed" lacks "$big_tools" Nothing
+printf -- '---\ntools:\n---\n' >"$big_tools"
+check "#177-AC1.2 has_tool fails for an empty tools list" lacks "$big_tools" Read
+check "#177-AC1.10 a failing check still prints its FAIL: line, named by its id" test "$(check '#177-AC1.10 probe' has_tool .claude/agents/reviewer.md NoSuchTool)" = "FAIL: #177-AC1.10 probe"
+rm -f "$big_tools"
 check "#169-AC1 reviewer: lists Read" has_tool .claude/agents/reviewer.md Read
 check "#169-AC1 reviewer: lists Bash" has_tool .claude/agents/reviewer.md Bash
 check "#169-AC1 bookkeeper: lists Bash" has_tool .claude/agents/bookkeeper.md Bash
-check "#169-AC1 the reviewer runs on a stronger model than the engineer (opus, not sonnet)" bash -c '[ "$(cat .claude/agents/reviewer.md | grep -m1 "^model: ")" = "model: opus" ] && [ "$(grep -m1 "^model: " .claude/agents/engineer.md)" != "model: opus" ]'
+check "#169-AC1 the reviewer runs on a stronger model than the engineer (opus, not sonnet)" bash -c '[ "$(grep "^model: " .claude/agents/reviewer.md | sed -n 1p)" = "model: opus" ] && [ "$(grep "^model: " .claude/agents/engineer.md | sed -n 1p)" != "model: opus" ]'
 
 # #169-AC1.1: no private markers, paths or account commands in the agent files; names (accounts, people) are never written in a
 # tracked file, so they come from an optional untracked list, one per line, that is also read for Docs/ai-workflow.md

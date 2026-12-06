@@ -104,7 +104,7 @@ while IFS= read -r image; do
         digest="$(jq -r '.digest // empty' <<<"$out" 2>/dev/null || true)"
         [ -n "$digest" ] || fail "can't read the digest of $name:$version"
         images_tagged=$((images_tagged + 1))
-        pin="$(grep -F "$name:$version@" <<<"$pinned" | head -1 || true)"
+        pin="$(grep -F "$name:$version@" <<<"$pinned" | sed -n 1p || true)"
         [ "${pin##*@}" = "$digest" ] || mismatch+=" $image"
     elif [ "$(tail -1 <<<"$out")" = "ERROR: $name:$version: not found" ]; then
         : # not tagged

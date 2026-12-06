@@ -1,0 +1,1 @@
+check x bash -c 'a | grep -q x'

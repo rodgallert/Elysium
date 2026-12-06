@@ -170,10 +170,10 @@ expect fail "a section without a Breaking changes heading fails" "$T/release-not
 expect fail "a missing section fails a release" "$T/release-notes.sh" "$cl" fake-api 0.9.0
 expect fail "a dry run falls back to Unreleased, which still needs Breaking changes" "$T/release-notes.sh" --draft "$cl" fake-api 0.9.0
 sed -i 's/^- Coming soon$/- Coming soon\n\n### Breaking changes\n\nNone/' "$cl"
-expect ok   "a dry run uses Unreleased" bash -c "'$T/release-notes.sh' --draft '$cl' fake-api 0.9.0 | grep -q 'Coming soon'"
+expect ok   "a dry run uses Unreleased" bash -c "'$T/release-notes.sh' --draft '$cl' fake-api 0.9.0 | grep 'Coming soon' >/dev/null"
 rm "$cl"
 expect ok   "a dry run without a changelog drafts from the service's commits" \
-    bash -c "'$T/release-notes.sh' --draft '$cl' fake-api 0.9.0 | grep -q 'feat(fake): something'"
+    bash -c "'$T/release-notes.sh' --draft '$cl' fake-api 0.9.0 | grep 'feat(fake): something' >/dev/null"
 
 echo "== release-pin.sh"
 d1="sha256:$(printf '1%.0s' {1..64})"

@@ -703,7 +703,7 @@ test_ac3_flags() {
         v 7 "$verdict" "$(body_file b1)"
         check "#71-AC3 $verdict posts one review ($state) through the reviews endpoint" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -cP "\t-X\tPOST\t[^\t]*/pulls/[0-9]+/reviews" "'"$STUB_DIR"'/calls.log")" -eq 1 ] && [ "$(jq -r ".[0].state" "'"$STUB_DIR"'/reviews/7.json")" = '"$state"' ] && [ "$(jq length "'"$STUB_DIR"'/reviews/7.json")" -eq 1 ]'
         check "#71-AC3 $verdict: the review is pinned to --sha (commit_id)" bash -c '[ "$(jq -r ".[0].commit_id" "'"$STUB_DIR"'/reviews/7.json")" = '"$sha_a"' ]'
-        check "#71-AC3 $verdict: the body travels in a request file (--input), never as an argument" bash -c 'grep -P "\t-X\tPOST\t" "'"$STUB_DIR"'/calls.log" | grep -q -e "--input" && ! grep -q "Looks right" "'"$STUB_DIR"'/calls.log"'
+        check "#71-AC3 $verdict: the body travels in a request file (--input), never as an argument" bash -c 'grep -P "\t-X\tPOST\t" "'"$STUB_DIR"'/calls.log" | grep -e "--input" >/dev/null && ! grep -q "Looks right" "'"$STUB_DIR"'/calls.log"'
         check "#71-AC3.10 $verdict prints the review URL" bash -c 'grep -q "https://github.com/rodgallert/Elysium/pull/7#pullrequestreview-" <<<"$1"' _ "$out"
     done
     new_world
@@ -789,6 +789,23 @@ test_ac3_attribution() {
         v 7 comment "$(body_file att "$text")"
         check "#71-AC3 a body with a tool-attribution line is refused (exit 1, nothing posted): ${text//$'\n'/ | }" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(calls)"' -eq 0 ] && grep -qi "attribution" <<<"$1"' _ "$err"
     done
+    # #177-AC1.1: the attribution line comes first and about 64 KiB of text follows (the body limit is 65536 characters): the
+    # old `| grep -qE` form lost the check when the producer was cut off by SIGPIPE; the body is still refused
+    local filler
+    filler="$(awk 'BEGIN { for (i = 0; i < 1000; i++) printf "%-63s\n", "filler line " i " of the review body" }')"
+    new_world
+    put_pr 7
+    v 7 comment "$(body_file att "Generated with Tool"$'\n'"$filler")"
+    check "#177-AC1.1 an attribution line followed by about 64 KiB is still refused (exit 1, nothing posted)" bash -c '[ '"$rc"' -eq 1 ] && [ '"$(calls)"' -eq 0 ] && grep -qi "attribution" <<<"$1"' _ "$err"
+    check "#177-AC1.10 the refusal after a long body says the same as before" bash -c '[ "$1" = "pr.sh: the body has a tool-attribution line (Generated with, Co-Authored-By): remove it" ]' _ "$err"
+    new_world
+    put_pr 7
+    v 7 comment "$(body_file att "$filler")"
+    check "#177-AC1.2 the same long body with no attribution line is accepted" rc_is 0
+    new_world
+    put_pr 7
+    v 7 comment "$(body_file att "A line first."$'\n'"Generated with Tool"$'\n'"Co-Authored-By: X <x@y.z>")"
+    check "#177-AC1.2 with several attribution lines the body is still refused" bash -c '[ '"$rc"' -eq 1 ] && grep -qi "attribution" <<<"$1"' _ "$err"
     new_world
     put_pr 7
     v 7 comment "$(body_file att $'A review that says the commit message was generated with care.')"
@@ -934,10 +951,28 @@ FAKE
     check "#71-AC3.3 GH_ERR is at most 400 bytes and valid UTF-8 (cut on a character boundary)" bash -c '[ "$(wc -c <"'"$work"'/err1")" -le 400 ] && iconv -f UTF-8 -t UTF-8 "'"$work"'/err1" >/dev/null'
     check "#71-AC3.3 GH_ERR is cleared by the next call" bash -c '[ ! -s "'"$work"'/err2" ]'
     check "#71-AC3.3 the library calls printed nothing" eq "$out2" ""
+    # #177-AC1.1: gh's error text is far longer than the pipe buffer and its first HTTP status comes first: the old `| head -1` and
+    # `| head -c 400` cut their producers off, so those two assignments ended in an error status (an ERR trap sees it); the kind
+    # and GH_ERR are right all the same, and no command in the library fails on the way
+    cat >"$fake" <<'FAKE'
+#!/usr/bin/env bash
+printf 'gh: server trouble (HTTP 503)\n' >&2
+awk 'BEGIN { for (i = 0; i < 20000; i++) print "HTTP 200 filler line " i }' >&2
+exit 1
+FAKE
+    chmod +x "$fake"
+    : >"$work/errtrap"
+    out2=$(env -i PATH="$PATH" HOME="$work/home" TICKET_TIMEOUT=5 TICKET_SLEEP=true bash -c 'set -uE -o pipefail; log="$3"; trap '"'"'echo "$BASH_COMMAND" >>"$log"'"'"' ERR; . "$1/gh-lib.sh"; gh_call one "$2" fail; printf "%s %s" "${GH_KIND-}" "${#GH_ERR}"' _ "$tools" "$fake" "$work/errtrap" 2>&1)
+    check "#177-AC1.1 gh_call: the status of the first HTTP line is used though 180 KB follow" eq "${out2%% *}" "server"
+    check "#177-AC1.1 gh_call: GH_ERR is cut to 400 bytes though gh wrote 180 KB" eq "${out2#* }" "400"
+    check "#177-AC1.1 gh_call: reading the status and GH_ERR ends in no error status (no producer cut off)" bash -c '! grep -E "GH_ERR=|status=" "$1"' _ "$work/errtrap"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fake"
+    out2=$(env -i PATH="$PATH" HOME="$work/home" TICKET_TIMEOUT=5 TICKET_SLEEP=true bash -c 'set -uo pipefail; . "$1/gh-lib.sh"; gh_call one "$2" fail; printf "%s [%s]" "${GH_KIND-}" "${GH_ERR-}"' _ "$tools" "$fake" 2>&1)
+    check "#177-AC1.2 gh_call: a command that says nothing gives an empty GH_ERR and no HTTP kind" eq "$out2" "other []"
 }
 
 test_ac3_9_docs_and_lint() {
-    check "#71-AC3 the script's usage line shows the verdict form" bash -c 'bash "'"$script"'" 2>&1 | grep -q "verdict <pr> <approve|changes|comment> --body-file <file> --sha <sha>"'
+    check "#71-AC3 the script's usage line shows the verdict form" bash -c 'bash "'"$script"'" 2>&1 | grep "verdict <pr> <approve|changes|comment> --body-file <file> --sha <sha>" >/dev/null'
 }
 
 # ---- #71-AC4: documentation, CI and lint --------------------------------------------------------------------------------
@@ -952,7 +987,7 @@ test_ac4_docs() {
     check "#71-AC4 pr-review documents status --branch <name> (as in the usage line)" grep -qF 'tools/pr.sh status --branch <name>' "$pr_review"
     check "#71-AC4 ticket-flow step 4 no longer lists the raw checks as a manual sequence" bash -c '! grep -q "that the PR.s head on GitHub equals the branch tip, that CI ran on that commit" "'"$ticket_flow"'"'
     check "#71-AC4 tools/tests/pr-tools.sh is in the set tools/tests/run-all.sh runs in the gate job" grep -qE "^parallel=\(([^)]* )?pr-tools[ )]" "$tools/tests/run-all.sh"
-    check "#71-AC4 workflow.md's ready-to-merge definition names tools/pr.sh status" bash -c 'grep -F "Ready to merge" "'"$tools"'/../Docs/workflow.md" | grep -qF "tools/pr.sh status"'
+    check "#71-AC4 workflow.md's ready-to-merge definition names tools/pr.sh status" bash -c 'grep -F "Ready to merge" "'"$tools"'/../Docs/workflow.md" | grep -F "tools/pr.sh status" >/dev/null'
     check "#71-AC4 tools/tests/pr-tools.sh is listed in workflow.md" grep -qF "tools/tests/pr-tools.sh" "$tools/../Docs/workflow.md"
 }
 

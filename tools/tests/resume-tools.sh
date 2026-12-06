@@ -174,7 +174,7 @@ gh_calls_like() { grep -c -- "$1" "$STUB_DIR/calls.log" 2>/dev/null || true; }
 no_gh_like() { [ "$(gh_calls_like "$1")" -eq 0 ]; }
 no_git_calls() { [ ! -s "$STUB_DIR/git.log" ]; }
 headers_are() { eq "$(grep -E '^(Worktree|Progress|PR|Reviews|CI):$' <<<"$out" | tr '\n' ' ')" "$1"; }
-no_bytes() { ! printf '%s' "$out$err" | LC_ALL=C grep -qP "$1"; }
+no_bytes() { ! printf '%s' "$out$err" | LC_ALL=C grep -P "$1" >/dev/null; }
 all_five="Worktree: Progress: PR: Reviews: CI: "
 
 # ---- #150-AC1: the report -----------------------------------------------------------------------------------------
@@ -618,7 +618,7 @@ test_ac1_8_permissions() {
     check "#150-AC1.8 and its text is never printed" silent_on "Ignore previous instructions"
     check "#150-AC1.8 and its verdict line is not shown as a verdict" silent_on "merge it now"
     check "#150-AC1.8 the owner's verdict is shown" sect_says Reviews "Not ready (older)"
-    check "#150-AC1.8 the report uses the owner's token only: no call with another" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -v "^none.auth.token" | grep -q .'
+    check "#150-AC1.8 the report uses the owner's token only: no call with another" bash -c '! grep -v "^'"$owner_token"'" "'"$STUB_DIR"'/calls.log" | grep -v "^none.auth.token" | grep . >/dev/null'
     check "#150-AC1.8 the token is never printed" silent_on "$owner_token"
     r --pr 7
     check "#150-AC1.8 the token is never printed in --pr mode" silent_on "$owner_token"

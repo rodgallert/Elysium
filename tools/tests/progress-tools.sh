@@ -107,7 +107,7 @@ has_text() { grep -qF -- "$1" "$note"; }
 lacks_text() { ! grep -qF -- "$1" "$note"; }
 matches() { grep -qE -- "$1" "$note"; }
 count_lines() { [ "$(grep -cE -- "$1" "$note")" -eq "$2" ]; }
-no_temp_files() { [ -z "$(find "$wt" -maxdepth 1 -name '.progress.md.*' -o -maxdepth 1 -name '*.tmp' | head -1)" ]; }
+no_temp_files() { [ -z "$(find "$wt" -maxdepth 1 -name '.progress.md.*' -o -maxdepth 1 -name '*.tmp' | sed -n 1p)" ]; }
 no_note() { [ ! -e "$note" ] && [ ! -L "$note" ]; }
 # section <name>: the lines under "## <name>" up to the next heading
 section() { awk -v s="## $1" '$0 == s { on = 1; next } /^## / { on = 0 } on' "$note"; }
@@ -378,7 +378,7 @@ test_ac2_5_concurrency() {
     wait
     rc="$(cat "$work"/c?.rc "$work"/c??.rc | tr '\n' ' ')"
     err="$(cat "$work"/c?.err "$work"/c??.err)"
-    check "#149-AC2.5 twelve writes at once: all exit 0" bash -c 'cat '"$work"'/c?.rc '"$work"'/c??.rc | sort -u | tr -d "\n" | grep -qx 0'
+    check "#149-AC2.5 twelve writes at once: all exit 0" bash -c 'cat '"$work"'/c?.rc '"$work"'/c??.rc | sort -u | tr -d "\n" | grep -x 0 >/dev/null'
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         check "#149-AC2.5 the write 'parallel $i' is in the file" has_text "parallel $i"
     done
@@ -661,7 +661,7 @@ test_ac3_data_not_code() {
 test_ac4_docs() {
     local wf="$tools/../Docs/workflow.md"
     check "#149-AC4 workflow.md names tools/progress.sh" grep -qF "tools/progress.sh" "$wf"
-    check "#149-AC4 workflow.md names its init, done and check commands" bash -c 'grep -F "tools/progress.sh" "'"$wf"'" | grep -qF "init" && grep -F "tools/progress.sh" "'"$wf"'" | grep -qF "check"'
+    check "#149-AC4 workflow.md names its init, done and check commands" bash -c 'grep -F "tools/progress.sh" "'"$wf"'" | grep -F "init" >/dev/null && grep -F "tools/progress.sh" "'"$wf"'" | grep -F "check" >/dev/null'
     check "#149-AC4 workflow.md lists tools/tests/progress-tools.sh" grep -qF "tools/tests/progress-tools.sh" "$wf"
     check "#149-AC4 workflow.md lists tools/tests/text-lib.sh" grep -qF "tools/tests/text-lib.sh" "$wf"
     check "#149-AC4 tools/tests/progress-tools.sh is in the set run-all.sh runs in the gate job" grep -qE "^parallel=\(([^)]* )?progress-tools[ )]" "$tools/tests/run-all.sh"

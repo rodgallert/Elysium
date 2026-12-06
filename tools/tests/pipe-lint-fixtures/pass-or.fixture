@@ -1,0 +1,3 @@
+a || grep -q x file
+a | grep -E "x|head" >/dev/null
+a | grep 'x\|head' >/dev/null

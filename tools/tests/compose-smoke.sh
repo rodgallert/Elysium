@@ -210,7 +210,7 @@ stub_checks() {
 }
 
 # --- the real stack ------------------------------------------------------------------------------------------------------
-cid() { dc ps -aq "$1" 2>/dev/null | head -1; }
+cid() { dc ps -aq "$1" 2>/dev/null | sed -n 1p; }
 health_of() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$(cid "$1")" 2>/dev/null; }
 restarts_of() { docker inspect -f '{{.RestartCount}}' "$(cid "$1")" 2>/dev/null; }
 wait_health() { # service status limit_s: polls until the service has that health status; sets $took_ms
@@ -327,7 +327,7 @@ live_checks() {
         out="$up_out"
         cold+=("$t")
         say "cold start $i: $(secs "$t") s until up -d returned and everything is healthy (budget 45 s), exit $rc"
-        if [ "$rc" -ne 0 ]; then bad "#74-AC3" "cold start $i: the stack did not come up healthy" "$(grep -iE 'dependency|unhealthy|failed|error' <<<"$out" | head -5)
+        if [ "$rc" -ne 0 ]; then bad "#74-AC3" "cold start $i: the stack did not come up healthy" "$(grep -iE 'dependency|unhealthy|failed|error' <<<"$out" | sed -n 1,5p)
 $still_not"; fi
         [ "$t" -le 45000 ] || note "cold start $i took $(secs "$t") s, over the 45 s budget (recorded, not gated)"
         run_durations+="$(check_durations)"$'\n'
@@ -343,7 +343,7 @@ $still_not"; fi
     t="$took_ms"
     out="$up_out"
     say "warm start: $(secs "$t") s until up -d returned and everything is healthy (budget 25 s), exit $rc"
-    [ "$rc" -eq 0 ] && ok || bad "#74-AC1.9" "the stack did not start from existing volumes" "$(grep -iE 'dependency|unhealthy|failed|error' <<<"$out" | head -5)"
+    [ "$rc" -eq 0 ] && ok || bad "#74-AC1.9" "the stack did not start from existing volumes" "$(grep -iE 'dependency|unhealthy|failed|error' <<<"$out" | sed -n 1,5p)"
     [ "$t" -le 25000 ] || note "warm start took $(secs "$t") s, over the 25 s budget (recorded, not gated)"
     login_note
 
@@ -436,14 +436,14 @@ $still_not"; fi
 
     # #74-AC3.10: no health log holds the password
     for s in "${longrunning[@]}"; do
-        if docker inspect -f '{{json .State.Health}}' "$(cid "$s")" 2>/dev/null | grep -qF -- "$password"; then bad "#74-AC3.10" "$s health log contains the password"; else ok; fi
+        if docker inspect -f '{{json .State.Health}}' "$(cid "$s")" 2>/dev/null | grep -F -- "$password" >/dev/null; then bad "#74-AC3.10" "$s health log contains the password"; else ok; fi
     done
 
     # #74-AC2.3: Silo that never serves for the whole run; everything else still starts
     dc down -v --remove-orphans --timeout 2 >/dev/null 2>&1
     out="$(dcf silo-down.yml up -d --wait 2>&1)"
     rc=$?
-    say "silo-down up -d exit $rc; the message: $(grep -iE 'dependency failed|unhealthy' <<<"$out" | head -2 | tr '\n' ' ')"
+    say "silo-down up -d exit $rc; the message: $(grep -iE 'dependency failed|unhealthy' <<<"$out" | sed -n 1,2p | tr '\n' ' ')"
     # #74-AC2.10: the failed dependency is named by Compose
     [ "$rc" -ne 0 ] && grep -qE 'file-storage' <<<"$out" && ok || bad "#74-AC2.10" "Compose names file-storage as the failed dependency (exit $rc)"
     # (file-storage itself is excluded; everything else must be up and healthy)
@@ -529,7 +529,7 @@ failed_creation() { # override-file description
     out="$(dcf "$1" logs file-storage 2>&1)"
     grep -qiE 'bucket creation failed' <<<"$out" && ok || bad "#74-AC5.6" "the log names the failed bucket creation ($2)" "$(tail -3 <<<"$out")"
     if grep -qF -e "$fs_password" -e another-Password-9 <<<"$out"; then bad "#74-AC5.10" "the log of a failed creation contains a password ($2)"; else ok; fi
-    if docker inspect -f '{{json .State.Health}}' "$id" 2>/dev/null | grep -qF -e "$fs_password" -e another-Password-9; then bad "#74-AC5.10" "the health log contains a password ($2)"; else ok; fi
+    if docker inspect -f '{{json .State.Health}}' "$id" 2>/dev/null | grep -F -e "$fs_password" -e another-Password-9 >/dev/null; then bad "#74-AC5.10" "the health log contains a password ($2)"; else ok; fi
     # #74-AC5.8: while the creation is being retried, no process has the password in its command line
     cmdlines="$(docker exec "$id" sh -c 'for f in /proc/[0-9]*/cmdline; do tr "\0" " " <"$f"; echo; done' 2>/dev/null)"
     if [ -z "$cmdlines" ]; then bad "#74-AC5.8" "could not read the process list ($2)"; elif grep -qF -e "$fs_password" -e another-Password-9 <<<"$cmdlines"; then bad "#74-AC5.8" "a command line holds the password ($2)"; else ok; fi
@@ -558,11 +558,11 @@ $still_not"
     # #74-AC5.7: an existing bucket is fine: the storage restarts on its volume and is healthy again
     docker restart "$(cid file-storage)" >/dev/null 2>&1
     if wait_health file-storage healthy 60 && bucket_exists; then ok; else bad "#74-AC5.7" "file-storage restarted with its bucket already there did not become healthy (health: $(health_of file-storage))"; fi
-    dc logs file-storage 2>&1 | grep -qF -- "$fs_password" && bad "#74-AC5" "file-storage's log contains its password" || ok
+    dc logs file-storage 2>&1 | grep -F -- "$fs_password" >/dev/null && bad "#74-AC5" "file-storage's log contains its password" || ok
     # #74-AC5.10: the log says whether the bucket was created or already there; #74-AC5.8: no password in the command line
     if grep -qiE 'bucket .*already exists' <<<"$(dc logs file-storage 2>&1)"; then ok; else bad "#74-AC5.10" "the log of the restarted file-storage says the bucket already exists"; fi
     id="$(cid file-storage)"
-    if docker inspect -f '{{json .Config.Entrypoint}} {{json .Config.Cmd}} {{json .Args}}' "$id" | grep -qF -- "$fs_password"; then bad "#74-AC5.8" "the password is in the container's Config.Entrypoint, Cmd or Args"; else ok; fi
+    if docker inspect -f '{{json .Config.Entrypoint}} {{json .Config.Cmd}} {{json .Args}}' "$id" | grep -F -- "$fs_password" >/dev/null; then bad "#74-AC5.8" "the password is in the container's Config.Entrypoint, Cmd or Args"; else ok; fi
     # a failed creation: wrong server password (#74-AC5.6) and a bucket name Silo refuses (#74-AC5.2)
     failed_creation bucket-wrong-password.yml "wrong root password"
     failed_creation bucket-invalid.yml "bucket name Silo refuses"

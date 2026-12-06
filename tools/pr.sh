@@ -220,7 +220,7 @@ cmd_verdict() {
     # a line that is a tool attribution, however decorated: each line is reduced to lower-case letters, digits, hyphens and single
     # spaces (HTML tags removed first, so Markdown marks, links, list numbers, emoji and variation selectors all drop out)
     if LC_ALL=C tr 'A-Z\t\r' 'a-z  ' <"$file" | LC_ALL=C sed -E 's/<[^>]*>//g; s/[^a-z0-9 -]//g; s/ +/ /g; s/^[- ]+//; s/^[0-9]+ +//; s/^[- ]+//' |
-        grep -qE '^(generated with|co-authored-by)( |$)'; then
+        grep -E '^(generated with|co-authored-by)( |$)' >/dev/null; then
         echo "pr.sh: the body has a tool-attribution line (Generated with, Co-Authored-By): remove it" >&2
         exit 1
     fi

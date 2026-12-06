@@ -1,0 +1,2 @@
+      - run: |
+          a | grep -q x

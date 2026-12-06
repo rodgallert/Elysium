@@ -51,8 +51,8 @@ fi
 
 command -v jq >/dev/null 2>&1 || die "jq is missing: install jq"
 command -v gh >/dev/null 2>&1 || die "gh is missing: install the GitHub CLI (version $min_gh or newer)"
-version=$(gh --version 2>/dev/null | head -1 | awk '{print $3}')
-if [ -z "$version" ] || [ "$(printf '%s\n%s\n' "$min_gh" "$version" | sort -V | head -1)" != "$min_gh" ]; then
+version=$(gh --version 2>/dev/null | awk 'NR == 1 { print $3 }')
+if [ -z "$version" ] || [ "$(printf '%s\n%s\n' "$min_gh" "$version" | sort -V | sed -n 1p)" != "$min_gh" ]; then
     die "gh ${version:-of unknown version} is older than $min_gh: upgrade the GitHub CLI"
 fi
 export GH_HOST=github.com
