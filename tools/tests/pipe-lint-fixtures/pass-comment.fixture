@@ -1,0 +1,4 @@
+# a | grep -q x
+echo ok # a | head -1
+    # a |
+    grep -q x file

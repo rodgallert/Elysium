@@ -1,0 +1,3 @@
+a | grep -c x
+a | grep -E -e x
+a | grep -v y

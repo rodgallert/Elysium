@@ -30,7 +30,7 @@ failed=0
 
 # shellcheck source=lib/deploy-drift.sh
 source "$root/tools/tests/lib/deploy-drift.sh"
-ECHO_IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\).*/\1/p' "$proxy_dir/Dockerfile" | head -1)"
+ECHO_IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\).*/\1/p' "$proxy_dir/Dockerfile" | sed -n 1p)"
 export ECHO_IMAGE PROXY_CONTEXT="$proxy_dir"
 compose_files=(-f "$fixture/compose.yml")
 dc() { docker compose -p "$project" "${compose_files[@]}" "$@"; }
@@ -67,7 +67,7 @@ check() { # id description command...: passes when the command succeeds
 
 # Config values: the resolver's cache time is read from the config (a missing value fails AC1.2 and the run goes on
 # with the 10 s the spec states)
-valid="$(grep -oE 'valid=[0-9]+s' "$proxy_dir/nginx.conf" | head -1 | tr -dc 0-9)"
+valid="$(grep -oE 'valid=[0-9]+s' "$proxy_dir/nginx.conf" | sed -n 1p | tr -dc 0-9)"
 config_valid="$valid"
 valid="${valid:-10}"
 wait_limit_ms=$(((valid + 2) * 1000))
@@ -87,7 +87,7 @@ wait_healthy() { # service [timeout seconds]
 }
 port="" base=""
 refresh_port() {
-    port="$(dc port reverse-proxy 80 2>/dev/null | head -1 | sed 's/.*://')"
+    port="$(dc port reverse-proxy 80 2>/dev/null | sed -n 1p | sed 's/.*://')"
     base="http://127.0.0.1:$port"
 }
 code() { curl -s -o /dev/null --max-time 10 --path-as-is -w '%{http_code}' "$base$1" 2>/dev/null; }
@@ -224,7 +224,9 @@ observe() {
     loc="$(sed -n 's/^[Ll]ocation: *//p' "$hdr" | tr -d '\r' | sed "s/:$port/:PORT/g")"
     case "$name" in
         long*) body="-" ;; # only the status of the over-long request lines matters
-        *) body="$(sed -e "s/:$port/:PORT/g" -e 's/xff=\(203\.0\.113\.9, \)\{0,1\}[0-9a-f.:]*/xff=\1IP/' "$bodyf" | head -c 2000 | tr '\n' ' ')" ;;
+        *)
+            body="$(sed -e "s/:$port/:PORT/g" -e 's/xff=\(203\.0\.113\.9, \)\{0,1\}[0-9a-f.:]*/xff=\1IP/' "$bodyf" | tr '\n' ' ')"
+            body="${body:0:2000}" ;;
     esac
     # nginx's own error pages and redirects carry a body we don't compare, only their status and Location
     case "$status" in 200) ;; *) body="-" ;; esac
@@ -395,14 +397,14 @@ dns_section() {
     run_proxy() { docker run -d --label "proxytest=$project" --network "${project}_default" --dns "$1" -v "$conf":/etc/nginx/nginx.conf:ro -p 127.0.0.1::80 --entrypoint nginx "${project}-reverse-proxy" -g 'daemon off;' 2>/dev/null; }
     ctl="$(run_proxy "$rip")"
     sleep 1
-    ctl_port="$(docker port "$ctl" 80 | head -1 | sed 's/.*://')"
+    ctl_port="$(docker port "$ctl" 80 | sed -n 1p | sed 's/.*://')"
     timed "http://127.0.0.1:$ctl_port/dotted/x"
     sleep 1
     [ "$(queries)" -gt 0 ] && ok || bad "#73-AC5.1" "control: a proxy using the fixture resolver must send it the dotted name's query (the test could not see a leak)"
     f="$(queries)"
     real="$(run_proxy "$dns_arg")"
     sleep 1
-    real_port="$(docker port "$real" 80 | head -1 | sed 's/.*://')"
+    real_port="$(docker port "$real" 80 | sed -n 1p | sed 's/.*://')"
     timed "http://127.0.0.1:$real_port/dotted/x"
     out="$t_code in $t_ms ms"
     sleep 1
@@ -521,7 +523,7 @@ check "#73-AC2" "the proxy container becomes healthy with every backend missing"
 refresh_port
 logs="$(dc logs reverse-proxy 2>&1)"
 if grep -qiE 'host not found in upstream|\[emerg\]' <<<"$logs"; then
-    bad "#73-AC2.10" "start-up logs show an error with backends down" "$(grep -iE 'host not found|\[emerg\]' <<<"$logs" | head -3)"
+    bad "#73-AC2.10" "start-up logs show an error with backends down" "$(grep -iE 'host not found|\[emerg\]' <<<"$logs" | sed -n 1,3p)"
 else ok; fi
 check "#73-AC2" "nginx -t passes with backends down" dc exec -T reverse-proxy nginx -t
 out="$(all_routes_are 502)" && ok || bad "#73-AC2.2" "all seven backends down: every route answers 502" "$out"
@@ -611,7 +613,7 @@ for b in "${backends[@]}"; do
         rm -f "$work/streaming"
         wait
         n_stream="$(wc -l <"$work/stream")"
-        odd="$(awk '!(($1 == 200 && $2 == "backend=core-api") || (($1 == 502 || $1 == 504) && NF == 2)) || $NF > 3500 { print }' "$work/stream" | sort | uniq -c | head -3)"
+        odd="$(awk '!(($1 == 200 && $2 == "backend=core-api") || (($1 == 502 || $1 == 504) && NF == 2)) || $NF > 3500 { print }' "$work/stream" | sort | uniq -c | sed -n 1,3p)"
         [ -z "$odd" ] && [ "$(wc -l <"$work/stream")" -gt 5 ] && ok || bad "#73-AC1.5" "requests during the recreation got something else than 200 from core-api, 502 or 504 (${n_stream:-0} requests)" "$odd"
     fi
 done
@@ -665,7 +667,7 @@ echo "== fail-closed: a rewrite that misses answers 400"
 sed 's#rewrite "(?s)^/api/(\.\*)$"#rewrite "(?s)^/nomatch/(.*)$"#' "$proxy_dir/nginx.conf" >"$work/miss.conf"
 cid_miss="$(docker run -d --label "proxytest=$project" --entrypoint nginx -v "$work/miss.conf":/etc/nginx/nginx.conf:ro -p 127.0.0.1::80 "${project}-reverse-proxy" -g 'daemon off;' 2>/dev/null)"
 sleep 2
-miss_port="$(docker port "$cid_miss" 80 2>/dev/null | head -1 | sed 's/.*://')"
+miss_port="$(docker port "$cid_miss" 80 2>/dev/null | sed -n 1p | sed 's/.*://')"
 if grep -q nomatch "$work/miss.conf" && [ "$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "http://127.0.0.1:$miss_port/api/x")" = 400 ]; then ok
 else bad "#73-AC3" "a rewrite that misses answers 400"; fi
 docker rm -f "$cid_miss" >/dev/null 2>&1

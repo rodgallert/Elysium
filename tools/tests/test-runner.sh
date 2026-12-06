@@ -86,8 +86,8 @@ adjacent() { # <line prefix>: the lines of $out that start with it follow each o
 }
 not_before() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" -ge "$2" ]; } # <start> <latest end>
 workflow_checks_pass() { (cd "$root" && tools/check-action-pins.sh && tools/check-workflow-permissions.sh && tools/check-workflow-crosscheck.sh) >/dev/null 2>&1; }
-override_named_outside_tests() { git -C "$root" ls-files | grep -F timeouts-short | grep -qv '^tools/tests/'; }
-override_named_by_shipped_files() { grep -rIl "timeouts-short" "$root/Edge" "$root/Prince" "$root/docker-compose.prod.yml" 2>/dev/null | grep -q .; }
+override_named_outside_tests() { git -C "$root" ls-files | grep -F timeouts-short | grep -v '^tools/tests/' >/dev/null; }
+override_named_by_shipped_files() { grep -rIl "timeouts-short" "$root/Edge" "$root/Prince" "$root/docker-compose.prod.yml" 2>/dev/null | grep . >/dev/null; }
 says() { grep -qF -- "$1" <<<"$out"; }
 silent_on() { ! grep -qF -- "$1" <<<"$out"; }
 matches() { grep -qE -- "$1" <<<"$out"; }
@@ -100,7 +100,7 @@ dir() {
     mkdir -p "$d"
     for s in "$@"; do cp "$fx/suites/$s.sh" "$d/$s.sh"; done
 }
-line_no() { grep -nF -- "$1" <<<"$out" | head -1 | cut -d: -f1; }
+line_no() { grep -nF -- "$1" <<<"$out" | sed -n 1p | cut -d: -f1; }
 
 # ---- #126-AC1: TEST_FILTER ------------------------------------------------------------------------------------------
 
@@ -165,6 +165,7 @@ suite_cases=(
     "pr-tools|#71-AC1 line 5 is the tip comparison|1"
     "progress-tools|#149-AC1.3 a second init refuses (exit 1)|1"
     "resume-tools|#150-AC1.2 the count in the cut line is exact|1"
+    "pipe-lint|#177-AC2.2 an empty file passes|1"
     "text-lib|text_clean keeps UTF-8 text|1"
     "ticket-tools|#70-AC6.7 the docs say a re-run is safe|1"
     "wt-tools|#72-AC4 workflow.md names tools/wt.sh add|1"
@@ -322,7 +323,7 @@ test_ac2_every_suite_is_classified() {
 
 test_ac2_round2() {
     local start
-    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pr-tools progress-tools repo-settings resume-tools test-runner text-lib ticket-tools wt-tools)"
+    check "#126-AC2 the default set is pinned: moving a suite out of parallel= fails here" file_has_f_line "$runner" "parallel=(agent-files check-compose-images ci-tools env-check file-storage-entrypoint guard-hook pipe-lint pr-tools progress-tools repo-settings resume-tools test-runner text-lib ticket-tools wt-tools)"
     check "#126-AC2.5 alone= is pinned" file_has_f_line "$runner" "alone=(edge)"
     check "#126-AC2 manual= is pinned" file_has_f_line "$runner" "manual=(compose-smoke proxy-resolve release-tools)"
     dir pass

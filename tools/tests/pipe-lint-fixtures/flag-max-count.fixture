@@ -1,0 +1,1 @@
+a | grep --max-count=1 x

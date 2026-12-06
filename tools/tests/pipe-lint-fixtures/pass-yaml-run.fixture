@@ -1,0 +1,4 @@
+      run: |
+        grep -q x file
+      - run: >-
+        head -1 file

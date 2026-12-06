@@ -159,7 +159,7 @@ blocked "#169-AC3.1 sudo prefix" 'sudo git push origin main'
 blocked "#169-AC3.1 env prefix command" 'env GIT_TRACE=1 git push origin main'
 blocked "#169-AC3.1 redirect after the push" 'git push origin main 2>&1'
 blocked "#169-AC3.1 force after && with a token in the environment" 'GH_TOKEN=abc git push -f origin feat/x'
-passes "#169-AC3.1 a chain of harmless commands" 'git status && git diff | head; echo done'
+passes "#169-AC3.1 a chain of harmless commands" 'git status && git diff | wc -l; echo done'
 passes "#169-AC3.1 push of a feature branch after cd" 'cd /tmp/x && git push origin feat/y'
 passes "#169-AC3.1 a redirect on a harmless push" 'git push origin feat/y 2>&1 | tail -3'
 passes "#169-AC3.1 main as a commit message word" 'git commit -m "document how main is protected"'
@@ -280,7 +280,7 @@ timed() { # timed <name> <limit ms> <wanted exit> <command>
     ms=$(((end - start) / 1000000))
     if [ "$rc" -eq "$3" ] && [ "$ms" -lt "$2" ]; then pass=$((pass + 1)); else fail "$1 (exit $rc, wanted $3; $ms ms, limit $2)" "$err"; fi
 }
-gen_graphql() { echo "gh api $(yes graphql | head -c "$1" | tr '\n' ' ')"; }
+gen_graphql() { echo "gh api $(head -c "$1" < <(yes graphql) | tr '\n' ' ')"; }
 gen_heredocs() { for ((n = 0; n < $1; n++)); do echo "cat <<E"; done; }
 gen_numbered() { for ((n = 0; n < $1; n++)); do echo "a <<E$n"; done; echo "git push origin main"; }
 gen_words() { echo "echo $(head -c "$1" /dev/zero | tr '\0' 'a'); git push origin main"; }
@@ -307,7 +307,7 @@ timed "#169-AC3.4 64 KB of lines then a push" 10000 2 "$(gen_lines 4000)"
 timed "#169-AC3.4 a 60 KB review body in the skip form" 10000 0 "$(gen_body 3500)"
 timed "#169-AC3.4 a 70 KB command is blocked without scanning" 1000 2 "echo $(head -c 70000 /dev/zero | tr '\0' 'a')"
 timed "#169-AC3.4 a 1 MB command is blocked" 10000 2 "echo $(head -c 1000000 /dev/zero | tr '\0' 'a'); git push origin feat/x"
-check "#169-AC3.4 the 70 KB command gets a message naming 64 KB" bash -c 'printf "{\"tool_input\":{\"command\":\"%s\"}}" "$(head -c 70000 /dev/zero | tr "\0" a)" | "$1" 2>&1 | grep -q "64 KB"' _ "$hook"
+check "#169-AC3.4 the 70 KB command gets a message naming 64 KB" bash -c 'printf "{\"tool_input\":{\"command\":\"%s\"}}" "$(head -c 70000 /dev/zero | tr "\0" a)" | "$1" 2>&1 | grep "64 KB" >/dev/null' _ "$hook"
 
 # --- malformed input fails closed (#169-AC3.1), missing jq (#169-AC3.6)
 bad() { # bad <name> <input>

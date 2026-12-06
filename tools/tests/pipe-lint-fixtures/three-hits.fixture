@@ -1,0 +1,5 @@
+a | grep -q x
+ok
+b | head -1
+c |
+grep -m1 y

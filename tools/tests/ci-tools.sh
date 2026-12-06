@@ -150,11 +150,11 @@ git -C "$repo" mv src/app.cs src/app.md && commit rename
 changed "code renamed to .md" true "HEAD^1"
 
 # the release tooling filter in release.yml's plan job: pulled out of the workflow and run on a fixture diff
-filter="$(grep -o "grep -qE '[^']*'" "$root/.github/workflows/release.yml" | sed "s/^grep -qE '//; s/'\$//")"
+filter="$(grep -o "grep -E '[^']*' >/dev/null" "$root/.github/workflows/release.yml" | sed "s/^grep -E '//; s/' >\/dev\/null\$//")"
 [ -n "$filter" ] || { echo "FAIL: release tooling filter not found in release.yml"; exit 1; }
 tooling() { # name, expected (yes/no), base
     local got=no
-    if (cd "$repo" && git diff --name-only --no-renames "$3" HEAD | grep -qE "$filter"); then got=yes; fi
+    if (cd "$repo" && git diff --name-only --no-renames "$3" HEAD | grep -E "$filter" >/dev/null); then got=yes; fi
     check "release tooling filter: $1" 0 "$([ "$got" = "$2" ] && echo 0 || echo 1)" "got $got"
 }
 mkdir -p "$repo/tools"
@@ -498,9 +498,9 @@ case_run "#83-AC1.2" "a root that is not a directory is a usage error" "$pins" "
     "check-action-pins.sh: $work/pins/none is not a directory"
 
 # #83-AC1.6: the check reads files and nothing else; its header says so
-head -45 "$pins" | grep -qi 'network'
+sed -n 1,45p "$pins" | grep -i 'network' >/dev/null
 require "#83-AC1.6" "the header says the check does not use the network (a deleted SHA is found by GitHub)" $?
-head -45 "$pins" | grep -qi 'delet'
+sed -n 1,45p "$pins" | grep -i 'delet' >/dev/null
 require "#83-AC1.6" "the header says a deleted upstream SHA cannot be detected offline" $?
 grep -nE '(^|[|;&(]|[$][(])[[:space:]]*(curl|wget|gh|git|nc)[[:space:]]' "$pins" | grep -v 'ls-files' | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null
 require "#83-AC1.6" "the script calls no network tool and git only to list the tracked files" "$([ $? -ne 0 ] && echo 0 || echo 1)"
