@@ -93,7 +93,7 @@ test_ac2_flagged() {
     check "#177-AC2.1 flagged: command grep" flagged flag-command
     check "#177-AC2.1 flagged: egrep" flagged flag-egrep
     check "#177-AC2.1 flagged: fgrep" flagged flag-fgrep
-    check "#177-AC2.1 flagged: the grouping form | { grep -q x; }" flagged flag-group
+    check "#177-AC2.1 flagged: the grouping form with braces" flagged flag-group
 }
 
 test_ac2_passing() {
@@ -134,7 +134,7 @@ test_ac2_clean_and_closed() {
     check "#177-AC2 a file the lint cannot read is exit 2, never a pass" test "$(scan_rc "$fx/no-such-file.fixture")" = 2
     check "#177-AC2 a missing file after a clean one still fails closed" test "$(scan_rc "$fx/empty.fixture" "$fx/no-such-file.fixture")" = 2
     check "#177-AC2 the tree check fails when the scan itself fails (exit above 1)" not tree_verdict 2 ""
-    check "#177-AC2 the tree check fails on a hit (exit 1 and its text)" not tree_verdict 1 "tools/x.sh:1: a | head -1"
+    check "#177-AC2 the tree check fails on a hit (exit 1 and its text)" not tree_verdict 1 "tools/x.sh:1: the offending line"
     check "#177-AC2 the tree check passes on exit 0 and no text" tree_verdict 0 ""
 }
 

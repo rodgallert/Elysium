@@ -271,8 +271,8 @@ test_ac1_9_environment() {
     env -i PATH="$p" HOME="$work/home" TICKET_TOOLS_TEST=1 STUB_DIR="$STUB_DIR" "$(command -v bash)" "$script" start 20 >"$work/o" 2>"$work/e"
     rc=$? out=$(<"$work/o") err=$(<"$work/e")
     check "#70-AC1.9 jq absent: exit 1, one line naming jq" bash -c '[ '"$rc"' -eq 1 ] && [ "$(wc -l <<<"$1")" -eq 1 ] && grep -q jq <<<"$1"' _ "$err"
-    check "#70-AC1.9 the test file starts with #!/usr/bin/env bash" bash -c 'head -1 "'"$tools"'/tests/ticket-tools.sh" | grep -qx "#!/usr/bin/env bash"'
-    check "#70-AC1.9 the script starts with #!/usr/bin/env bash" bash -c 'head -1 "'"$script"'" | grep -qx "#!/usr/bin/env bash"'
+    check "#70-AC1.9 the test file starts with #!/usr/bin/env bash" bash -c 'head -1 "'"$tools"'/tests/ticket-tools.sh" | grep -x "#!/usr/bin/env bash" >/dev/null'
+    check "#70-AC1.9 the script starts with #!/usr/bin/env bash" bash -c 'head -1 "'"$script"'" | grep -x "#!/usr/bin/env bash" >/dev/null'
 }
 
 test_ac1_10_observability() {
@@ -1135,7 +1135,7 @@ test_111_ac3_done() {
     started_issue 36
     put_closers 36 "[$(closer 98 true main false)]"
     t 'done' 36
-    check "#111-AC3 done on an issue another ticket's PR closed: exit 0, PR: #98 line added, board Done, closed, comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -v "^$" <<<"$1" | tail -2 | head -1)" = "PR: #98" ] && [ "'"$(board_of 36)"'" = Done ] && [ "'"$(state_of 36)"'" = closed ]' _ "$(body_of 36)"
+    check "#111-AC3 done on an issue another ticket's PR closed: exit 0, PR: #98 line added, board Done, closed, comment" bash -c '[ '"$rc"' -eq 0 ] && [ "$(grep -v "^$" <<<"$1" | tail -2 | sed -n 1p)" = "PR: #98" ] && [ "'"$(board_of 36)"'" = Done ] && [ "'"$(state_of 36)"'" = closed ]' _ "$(body_of 36)"
     check "#111-AC3 ... the comment reads Done in #98." bash -c 'grep -qF "Done in #98." <<<"$1"' _ "$(comments_of 36)"
     check "#111-AC3.10 done prints which PR it found" bash -c 'grep -q "#98" <<<"$1"' _ "$out"
 

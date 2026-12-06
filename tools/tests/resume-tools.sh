@@ -174,7 +174,7 @@ gh_calls_like() { grep -c -- "$1" "$STUB_DIR/calls.log" 2>/dev/null || true; }
 no_gh_like() { [ "$(gh_calls_like "$1")" -eq 0 ]; }
 no_git_calls() { [ ! -s "$STUB_DIR/git.log" ]; }
 headers_are() { eq "$(grep -E '^(Worktree|Progress|PR|Reviews|CI):$' <<<"$out" | tr '\n' ' ')" "$1"; }
-no_bytes() { ! printf '%s' "$out$err" | LC_ALL=C grep -qP "$1"; }
+no_bytes() { ! printf '%s' "$out$err" | LC_ALL=C grep -P "$1" >/dev/null; }
 all_five="Worktree: Progress: PR: Reviews: CI: "
 
 # ---- #150-AC1: the report -----------------------------------------------------------------------------------------
