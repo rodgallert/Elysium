@@ -74,7 +74,7 @@ Prince is reached through the edge proxy, the only thing that publishes a host p
 
 Next in the Environments plan: separate production and development stacks behind that edge, at `prince.localhost` and `prince.dev.localhost` (and later one hostname per app). The design is in [`Docs/environments-design.md`](Docs/environments-design.md); the edge itself is in [`Edge/`](Edge/README.md).
 
-After Environments, the next phase is the Prince design. Elysium is built product-first: a product is designed first, its design lists the shared services it needs and what it expects from each, each service is designed against those expectations, and the product is built last on the real services ([`Docs/workflow.md`](Docs/workflow.md), "Product-first design"). Masquerade follows the Prince design.
+After Environments, the next phase is the Prince design. Elysium is built product-first: a product is designed first, its design lists the shared services it needs and what it expects from each, each service is designed against those expectations, and the product is built last on the real services, with Vitae as the one exception ([`Docs/workflow.md`](Docs/workflow.md), "Product-first design"). Masquerade follows the Prince design.
 
 ## Status
 
