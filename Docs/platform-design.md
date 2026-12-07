@@ -271,8 +271,8 @@ it expires. Revocation needs some state that's checked on every request.
   same time, so no new access tokens can be minted.
 - **The gateway checks every request:** signature, issuer, audience, expiry, then the revocation
   store. A revoked token gets `401`.
-- **Services only accept traffic from the gateway** (network isolation), and still validate
-  signature and audience themselves. The revocation check lives **only in the gateway**, so a
+- **Services are reachable only through the gateway** (network isolation, as defence in depth and
+  never as identity), and still validate signature and audience themselves. The revocation check lives **only in the gateway**, so a
   service in another language needs no shared library; service-to-service calls that carry a
   user's token go through the gateway too.
 - **If the revocation store is unreachable, requests are rejected** (fail closed). For
@@ -455,11 +455,13 @@ Several popular libraries changed licence in 2025, which affects the choice:
 The phases and their tasks are in `ROADMAP.md`; this is the short version, in the product-first order
 (`Docs/workflow.md`, "Product-first design").
 
-1. Prince design: scope, main flows, and the list of shared services Prince v0.1 needs with what it expects from each.
-2. Accounts: its detailed design checked against Prince's expectations, then build, plus the email sending it needs.
-3. Gateway with the revocation check.
-4. Ledger, and any other service the Prince design lists, each designed against Prince's expectations.
-5. Prince's backend-for-frontend signs in through Accounts and uses the ledger; the frontends use it.
+1. Prince design (done, approved): scope, main flows, and the list of shared services Prince v0.1 needs.
+2. Phase 2, Masquerade (accounts): its detailed design checked against Prince's expectations, then build, plus the email sending it needs.
+3. Phase 3, Keeper (gateway) with the revocation check.
+4. Phase 4, Harpy (ledger); Phase 5, Haven (files). Each is designed against Prince's expectations.
+5. Phase 6, Prince build part 1 (up to offers, no checkout), on Masquerade, Keeper and Haven.
+6. Phase 7, Vitae (payments), on hold until part 1 is done: the one exception to the product-first order (`Docs/workflow.md`, "Product-first design").
+7. Phase 8, Prince build part 2 (checkout and everything after it), on Vitae and Harpy.
 
 ## 17. Repository layout — **Decided**
 
@@ -564,9 +566,8 @@ revocation); short-lived tokens with reuse detection; per-device sessions and st
 credentials for databases, Redis and the broker; encrypted personal data; append-only audit.
 
 **Where v1 still trusts the network (accepted risks):**
-- Services rely on being reachable only through Keeper (a perimeter).
-- Calls between services aren't authenticated per service or encrypted in local development.
-- Revocation is checked only at Keeper; services trust that traffic came through it.
+- Traffic between services isn't encrypted in local development. Production uses TLS (idea #183 covers local TLS).
+- Revocation is checked only at Keeper for now; whether every service checks it too is decided once Masquerade is running.
 
 **Adopted now (2026-11-12):**
 - **Segmented networks:** frontends, Keeper, services and data stores each on their own Docker

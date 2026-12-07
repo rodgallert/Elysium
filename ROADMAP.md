@@ -83,14 +83,14 @@ production answering 200; a missing key is refused before any container starts.
 Prince is designed first, as a small v0.1 design, not a full product specification
 (`Docs/workflow.md`, "Product-first design"). The design is a document in `Prince/Docs/`.
 
-- [ ] Scope: what Prince v0.1 is and is not, and which data Prince owns (replacing the single shared database in `Prince/CLAUDE.md`)
-- [ ] Main flows: the few user flows that decide what the shared services must offer (producer sign-up and sign-in, a producer's product and offer, checkout and payment, buyer activation, refunds and chargebacks, producer payout onboarding); withdrawals are v0.2 (decision 5)
-- [ ] Service list: the shared services Prince v0.1 needs and what it expects from each (rules in `Docs/workflow.md`, "Product-first design")
+- [x] Scope: what Prince v0.1 is and is not, and which data Prince owns (replacing the old single shared database model)
+- [x] Main flows: the few user flows that decide what the shared services must offer (producer sign-up and sign-in, a producer's product and offer, checkout and payment, buyer activation, refunds and chargebacks, producer payout onboarding); withdrawals are v0.2 (decision 5)
+- [x] Service list: the shared services Prince v0.1 needs and what it expects from each (rules in `Docs/workflow.md`, "Product-first design")
 
 **Done when:** the PO approves the design and its service list. The phases after this one are
 provisional until then; the approved list sets their scope and order. The design is approved
-(`Prince/Docs/design.md`, #158); these boxes are ticked at the Phase 1 checkpoint (epic #157), once
-its follow-up tickets (#162, #180) have merged. #164 (the card-capture redesign) moved to Phase 7.
+(`Prince/Docs/design.md`, #158); these boxes were ticked at the Phase 1 checkpoint (epic #157), once
+its follow-up tickets (#162, #180) had merged. #164 (the card-capture redesign) moved to Phase 7.
 
 ## Phase 2: Masquerade (accounts)
 
