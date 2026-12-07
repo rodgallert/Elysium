@@ -137,8 +137,8 @@ reference; private files with a signed, expiring download link; type and size li
 ## Phase 6: Prince build, part 1 (outline, provisional)
 
 Everything up to offers with no checkout, built on the real services of Phases 2 to 5. Prince's
-backend-for-frontend (BFF) signs users in through Masquerade, goes through Keeper, moves producer balances onto
-Harpy (withdrawals are v0.2) and keeps files in Haven; the frontends use the BFF. Flows F1 to F3, which end at
+backend-for-frontend (BFF) signs users in through Masquerade, goes through Keeper and keeps files in Haven; the
+frontends use the BFF. Flows F1 to F3, which end at
 offers with no checkout (`Prince/Docs/design.md`, "Main flows"): the build stops there, with real data on the
 platform. The frontends move to Material 3
 (Vuetify 4; the chosen React library), themed from the shared design tokens, with i18n catalogues and the account
@@ -159,7 +159,8 @@ reconciliation per gateway (`Prince/Docs/design.md`, service list).
 ## Phase 8: Prince build, part 2 (outline, provisional)
 
 The checkout and everything after it: F4 to F11 (opening the checkout, Pix and card payment, the paid order and
-its emails, buyer activation, refunds, chargebacks, producer payout onboarding), and Herald's remaining emails (purchase
+its emails, buyer activation, refunds, chargebacks, producer payout onboarding). Prince's BFF moves producer
+balances onto Harpy (withdrawals are v0.2), since balances come from paid orders, refunds and chargebacks. Also Herald's remaining emails (purchase
 confirmation, refund notice; the basics come with Phase 2).
 
 ## Hardening
