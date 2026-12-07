@@ -136,7 +136,7 @@ reference; private files with a signed, expiring download link; type and size li
 
 ## Phase 6: Prince build, part 1 (outline, provisional)
 
-Everything up to offers with no checkout, built on the real services of Phases 2 to 5. Prince's
+Everything up to offers with no checkout, built on Masquerade, Keeper and Haven (Phases 2, 3 and 5). Harpy, built in Phase 4, is first used in Phase 8. Prince's
 backend-for-frontend (BFF) signs users in through Masquerade, goes through Keeper and keeps files in Haven; the
 frontends use the BFF. Flows F1 to F3, which end at
 offers with no checkout (`Prince/Docs/design.md`, "Main flows"): the build stops there, with real data on the
