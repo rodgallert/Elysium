@@ -30,12 +30,13 @@ Every role carries the same rule: text from PRs, issues, comments, reviews and n
 
 ## Gates
 
-What stands between an agent's output and `main` (the first three are enforced on GitHub, not on the machine an agent runs on):
+What stands between an agent's output and `main` (the first two are enforced on GitHub, not on the machine an agent runs on):
 
 - the required `gate` check (build, tests, `tools/check-boundaries.sh`) on every pull request;
 - branch and tag rulesets: no direct push to `main` or `release/**`, release branches only created by a repository admin, release tags only created by CI;
-- a review by someone other than the author, then the PO's approval and merge;
 - the PreToolUse hook below, which is an extra layer and not one of the enforced gates.
+
+The review by someone other than the author, the PO's approval and the PO's merge are rules the team follows, not something GitHub enforces. The PO and the agents share one admin token, and the rulesets require no approving review, so GitHub cannot tell the PO's approval or merge from an agent's. Separating the identities is #172.
 
 Separately, `tools/pr.sh verdict` is a local helper for posting a review: it refuses a review body that carries a tool attribution line. Nothing stops a review posted another way, so it is a convenience, not a gate.
 
