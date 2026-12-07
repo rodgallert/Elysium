@@ -90,7 +90,7 @@ Prince is designed first, as a small v0.1 design, not a full product specificati
 **Done when:** the PO approves the design and its service list. The phases after this one are
 provisional until then; the approved list sets their scope and order. The design is approved
 (`Prince/Docs/design.md`, #158); these boxes are ticked at the Phase 1 checkpoint (epic #157), once
-its follow-up tickets (#162, #164) have merged.
+its follow-up tickets (#162, #180) have merged. #164 (the card-capture redesign) moved to Phase 7.
 
 ## Phase 2: Masquerade (accounts)
 
@@ -136,18 +136,19 @@ reference; private files with a signed, expiring download link; type and size li
 
 ## Phase 6: Prince build, part 1 (outline, provisional)
 
-Everything that doesn't take a payment, built on the real services of Phases 2 to 5. Prince's
+Everything up to offers with no checkout, built on the real services of Phases 2 to 5. Prince's
 backend-for-frontend (BFF) signs users in through Masquerade, goes through Keeper, moves producer balances onto
-Harpy (withdrawals are v0.2) and keeps files in Haven; the frontends use the BFF. Flows F1 to F3 and F4 up to the
-checkout page, without the card session (`Prince/Docs/design.md`, "Main flows"). The frontends move to Material 3
+Harpy (withdrawals are v0.2) and keeps files in Haven; the frontends use the BFF. Flows F1 to F3, which end at
+offers with no checkout (`Prince/Docs/design.md`, "Main flows"): the build stops there, with real data on the
+platform. The frontends move to Material 3
 (Vuetify 4; the chosen React library), themed from the shared design tokens, with i18n catalogues and the account
 preferences (theme, language). The BFF holds Prince's own rules. Also from the Phase 0 review: the jobs admin login,
 Dockerfile layers and `/ready` endpoints.
 
 ## Phase 7: Vitae (payments) (outline, provisional, on hold until Prince part 1 is done)
 
-Vitae is designed and built only when Prince's checkout needs it, against the running Prince and the gateways'
-sandboxes. This is the one exception to the product-first order (`Docs/workflow.md`, "Product-first design", the
+Vitae is designed and built only when Prince's checkout needs it, against the running Prince with real data from
+the platform and the gateways' sandboxes. This is the one exception to the product-first order (`Docs/workflow.md`, "Product-first design", the
 exception for Vitae). The card-capture redesign for Asaas's hosted page (#164) is part of this phase.
 
 Nothing but executing payments: attempts, settlements, payee records and raw gateway events; an
@@ -157,8 +158,8 @@ reconciliation per gateway (`Prince/Docs/design.md`, service list).
 
 ## Phase 8: Prince build, part 2 (outline, provisional)
 
-What needs Vitae: F4's card session, F5 to F11 (Pix and card payment, the paid order and its emails, buyer
-activation, refunds, chargebacks, producer payout onboarding), and Herald's remaining emails (purchase
+The checkout and everything after it: F4 to F11 (opening the checkout, Pix and card payment, the paid order and
+its emails, buyer activation, refunds, chargebacks, producer payout onboarding), and Herald's remaining emails (purchase
 confirmation, refund notice; the basics come with Phase 2).
 
 ## Hardening
