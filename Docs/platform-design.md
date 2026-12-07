@@ -111,6 +111,7 @@ cookie (OWASP/IETF guidance for browser-based OAuth apps).
 
 Build order: Accounts first (with the email sending it needs from Notifications), then Gateway,
 then Ledger. Files / Payments / Billing when a product needs them.
+Payments (Vitae) waits until Prince's checkout needs it, and is designed against the running Prince and the gateways' sandboxes (`Docs/workflow.md`, "Product-first design", the exception for Vitae).
 
 ## 5. One account across products — **Decided**
 
