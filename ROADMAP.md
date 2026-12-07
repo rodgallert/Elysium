@@ -120,7 +120,7 @@ production, CORS, sign-in isolation) is written as skipped cases and enabled her
 
 The YARP gateway with token validation and the revocation check, replacing Prince's nginx; hostnames
 per app. Also the per-route allowlist of public routes with their rate limits, and the route type for
-signed payment webhooks (`Docs/platform-design.md`, section 20).
+payment webhooks (the gateway's signature or a shared secret; `Docs/platform-design.md`, section 20).
 
 ## Phase 4: Harpy (ledger) (outline, provisional)
 

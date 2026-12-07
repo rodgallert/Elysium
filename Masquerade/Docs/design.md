@@ -691,7 +691,7 @@ these rules:
 | No self-service deletion or lost-everything recovery | Masquerade v0.2, or the first erasure request |
 | No sender-constrained tokens (DPoP) | a native or public client appears |
 | Name and email stored readable | an auditor or the PO asks |
-| No TLS in the local stack | never in production |
+| No TLS between services in the local stack (idea #183) | never in production |
 | Device binding by browser and device type | the first reported cookie theft |
 | Every product down while Redis is down | the single-point-of-failure work on the roadmap |
 | No network allowlist for operators | more than one operator |
@@ -700,7 +700,7 @@ these rules:
 | Redis cutoffs unsigned | any exposure of Redis |
 | OpenIddict has essentially one maintainer | inactivity or a licence change |
 | Repeated replacement of someone's unverified sign-up (nuisance) | it's reported |
-| Services trust that traffic came through Keeper; no per-service identity between services; revocation checked only at Keeper | the zero-trust phase (`Docs/platform-design.md` §20); service identities with the first service-to-service call |
+| Revocation checked only at Keeper | Masquerade is running; then whether every service checks it too is decided (`Docs/platform-design.md` §20) |
 
 ## 12. Next
 
